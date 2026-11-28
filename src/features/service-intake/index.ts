@@ -428,11 +428,42 @@ export function getServiceQuestionSet(
   ];
 }
 
-function hasAnswer(value: AnswersState[string] | undefined): boolean {
+function hasAnswer(value: unknown): boolean {
   if (Array.isArray(value)) return value.length > 0;
   if (typeof value === "boolean") return true;
   if (typeof value === "number") return Number.isFinite(value);
   return typeof value === "string" ? value.trim().length > 0 : false;
+}
+
+/** Answers carry the onboarding role the guide was opened with; anything else is a customer. */
+export function resolveServiceRole(value: unknown): ServiceRole {
+  return value === "seller" ? "seller" : "customer";
+}
+
+/** The required fields for a service include its two role-specific questions. */
+export function getRequiredFields(
+  serviceId: ServiceId,
+  role: ServiceRole = "customer",
+): BlueprintField[] {
+  const blueprint = REQUEST_BLUEPRINT_MAP[serviceId];
+  const roleFields = getServiceRoleProfile(serviceId)[role].fields.filter(
+    (field) => field.required,
+  );
+  return [...blueprint.requiredFields, ...roleFields];
+}
+
+/**
+ * Required questions include both the service blueprint and the two role-specific
+ * questions, so a seller request cannot be submitted without its seller answers.
+ */
+export function getMissingRequiredFields(
+  serviceId: ServiceId,
+  answers: Readonly<Record<string, unknown>>,
+  role: ServiceRole = "customer",
+): string[] {
+  return getRequiredFields(serviceId, role)
+    .filter((field) => !hasAnswer(answers[field.key]))
+    .map((field) => field.label);
 }
 
 function formatAnswer(
@@ -481,9 +512,7 @@ export function buildServiceRundown(
     outputTitle: blueprint.outputTitle,
     summary: blueprint.summaryTemplate,
     answers: answerRows,
-    missingRequiredFields: blueprint.requiredFields
-      .filter((field) => !hasAnswer(answers[field.key]))
-      .map((field) => field.label),
+    missingRequiredFields: getMissingRequiredFields(serviceId, answers, role),
     requiredDocuments: blueprint.requiredDocuments
       .filter((document) => document.required)
       .map((document) => document.documentTypeId),

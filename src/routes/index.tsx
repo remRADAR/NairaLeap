@@ -10,6 +10,7 @@ import {
   type StudioAd,
 } from "@/features/editorial/studio";
 import { useLocale } from "@/features/i18n";
+import { decodeHtmlEntities } from "@/lib/html-text";
 
 const slugify = (value: string) =>
   value
@@ -178,13 +179,15 @@ function EditorialHomePage() {
           >
             <span className="mb-4 inline-flex w-fit items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-white backdrop-blur-sm">
               <Sparkles className="h-3.5 w-3.5" />
-              {hero.category}
+              {decodeHtmlEntities(hero.category)}
             </span>
             <p className="text-xs font-medium text-white/70">{hero.date}</p>
             <h1 className="mt-2 max-w-2xl text-3xl font-extrabold leading-tight tracking-[-0.03em] sm:text-5xl">
-              {hero.title}
+              {decodeHtmlEntities(hero.title)}
             </h1>
-            <p className="mt-4 max-w-xl text-sm leading-6 text-white/75">{hero.excerpt}</p>
+            <p className="mt-4 max-w-xl text-sm leading-6 text-white/75">
+              {decodeHtmlEntities(hero.excerpt)}
+            </p>
             <a
               href={`/articles/${hero.slug}`}
               className="interactive-button mt-6 inline-flex w-fit items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-[#5f20c9] transition hover:-translate-y-0.5"
@@ -245,7 +248,7 @@ function EditorialHomePage() {
                     href={`/articles/${post.slug}`}
                     className="text-xs font-semibold text-[#626277] hover:text-[#7a2ce2]"
                   >
-                    {post.title}
+                    {decodeHtmlEntities(post.title)}
                   </a>
                 ))}
               </div>
@@ -290,7 +293,7 @@ function EditorialHomePage() {
                   search={{ topic: slugify(post.category) }}
                   className="text-[10px] font-bold uppercase leading-4 tracking-[0.08em] text-[#7a2ce2] hover:underline"
                 >
-                  {post.category}
+                  {decodeHtmlEntities(post.category)}
                 </Link>
                 <p className="mt-2 text-[10px] text-[#9292a4]">{post.date}</p>
                 <h3 className="mt-2 line-clamp-3 text-sm font-bold leading-5 text-[#262638]">
@@ -298,7 +301,7 @@ function EditorialHomePage() {
                     href={`/articles/${post.slug}`}
                     className="transition-colors hover:text-[#7a2ce2]"
                   >
-                    {post.title}
+                    {decodeHtmlEntities(post.title)}
                   </a>
                 </h3>
               </div>
@@ -345,10 +348,10 @@ function EditorialHomePage() {
               </div>
               <div className="min-w-0">
                 <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#7a2ce2]">
-                  {post.category}
+                  {decodeHtmlEntities(post.category)}
                 </p>
                 <h3 className="mt-1 line-clamp-2 text-sm font-bold leading-5 text-[#28283a] group-hover:text-[#7a2ce2]">
-                  {post.title}
+                  {decodeHtmlEntities(post.title)}
                 </h3>
                 <p className="mt-1 text-[10px] text-[#9292a4]">{post.date}</p>
               </div>

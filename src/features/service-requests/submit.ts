@@ -2,6 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { REQUEST_BLUEPRINT_MAP } from "@/features/request-blueprint-engine";
+import { getMissingRequiredFields, resolveServiceRole } from "@/features/service-intake";
+import type { ServiceId } from "@/features/services/serviceCatalog";
 import {
   findD1ServiceRequestByIdempotency,
   getNairaLeapD1,
@@ -39,14 +41,15 @@ const submitServiceRequestSchema = z
         message: "This request schema is not supported.",
       });
     }
+    const role = input.payload.onboardingRole;
+    if (role !== undefined && role !== "customer" && role !== "seller") {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["payload", "onboardingRole"],
+        message: "This onboarding role is not supported.",
+      });
+    }
   });
-
-function hasValue(value: unknown): boolean {
-  if (Array.isArray(value)) return value.length > 0;
-  if (typeof value === "boolean") return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  return typeof value === "string" ? value.trim().length > 0 : false;
-}
 
 export const submitServiceRequest = createServerFn({ method: "POST" })
   .validator((input: unknown) => submitServiceRequestSchema.parse(input))
@@ -56,9 +59,13 @@ export const submitServiceRequest = createServerFn({ method: "POST" })
       throw new Error("This service does not have a request blueprint yet.");
     }
 
-    const missingFields = blueprint.requiredFields
-      .filter((field) => !hasValue(data.payload[field.key]))
-      .map((field) => field.label);
+    // Validate the same required set the guide shows the customer: the service blueprint
+    // plus the role-specific questions for the onboarding role carried in the payload.
+    const missingFields = getMissingRequiredFields(
+      data.serviceId as ServiceId,
+      data.payload,
+      resolveServiceRole(data.payload.onboardingRole),
+    );
     if (missingFields.length > 0) {
       throw new Error(`Please complete: ${missingFields.join(", ")}.`);
     }

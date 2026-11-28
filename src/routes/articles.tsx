@@ -2,6 +2,7 @@ import { Link, Outlet, createFileRoute, useRouterState } from "@tanstack/react-r
 import { ArrowLeft, ArrowRight, Search } from "lucide-react";
 import { EditorialLayout } from "@/components";
 import { withEditorialImageFallbacks } from "@/features/editorial/images";
+import { decodeHtmlEntities } from "@/lib/html-text";
 
 const PAGE_SIZE = 24;
 const slugify = (value: string) =>
@@ -102,11 +103,11 @@ function ArticleArchivePage() {
               </div>
               <div className="p-4">
                 <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#7a2ce2]">
-                  {post.category}
+                  {decodeHtmlEntities(post.category)}
                 </p>
                 <p className="mt-2 text-[10px] text-[#9292a4]">{post.date}</p>
                 <h2 className="mt-2 line-clamp-3 text-sm font-bold leading-5 text-[#28283a] group-hover:text-[#7a2ce2]">
-                  {post.title}
+                  {decodeHtmlEntities(post.title)}
                 </h2>
               </div>
             </Link>

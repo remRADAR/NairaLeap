@@ -1,6 +1,11 @@
 import { REQUEST_BLUEPRINT_MAP } from "../src/features/request-blueprint-engine";
-import { buildServiceRundown, getServiceQuestionSet } from "../src/features/service-intake";
+import {
+  buildServiceRundown,
+  getRequiredFields,
+  getServiceQuestionSet,
+} from "../src/features/service-intake";
 import { SERVICE_CATALOG } from "../src/features/services/serviceCatalog";
+import { getServiceRoleProfile } from "../src/features/services/serviceRoleCatalog";
 
 const checks: Array<[string, boolean]> = [];
 
@@ -12,13 +17,16 @@ for (const service of SERVICE_CATALOG) {
 
   checks.push([`${service.id}: blueprint exists`, Boolean(blueprint)]);
   checks.push([
-    `${service.id}: question count matches blueprint`,
-    questions.length === blueprint.requiredFields.length + blueprint.optionalFields.length,
+    `${service.id}: question count matches blueprint and role questions`,
+    questions.length ===
+      blueprint.requiredFields.length +
+        blueprint.optionalFields.length +
+        getServiceRoleProfile(service.id).customer.fields.length,
   ]);
   checks.push([`${service.id}: question ids are unique`, questionIds.size === questions.length]);
   checks.push([
-    `${service.id}: rundown required count matches blueprint`,
-    rundown.missingRequiredFields.length === blueprint.requiredFields.length,
+    `${service.id}: rundown required count matches blueprint and role questions`,
+    rundown.missingRequiredFields.length === getRequiredFields(service.id).length,
   ]);
 }
 

@@ -17,6 +17,7 @@ import { QuestionEngine, type AnswersState } from "@/features/question-engine";
 import {
   buildServiceRundown,
   getServiceQuestionSet,
+  resolveServiceRole,
   type ServiceRundown,
 } from "@/features/service-intake";
 import { submitServiceRequest } from "@/features/service-requests";
@@ -123,16 +124,20 @@ export function NairaLeapGuideContainer({
 
   function handleQuestionsComplete(nextAnswers: AnswersState) {
     if (!selectedService) return;
+    // The question engine keeps its own answer state, so the opening role can be lost
+    // by the time the form completes. Re-attach it before validating and reviewing.
+    const role = resolveServiceRole(onboardingRole ?? nextAnswers.onboardingRole);
+    const completedAnswers: AnswersState = { ...nextAnswers, onboardingRole: role };
     const nextRundown = buildServiceRundown(
       selectedService.id as ServiceId,
-      nextAnswers,
-      onboardingRole ?? "customer",
+      completedAnswers,
+      role,
     );
     if (nextRundown.missingRequiredFields.length > 0) {
       setError(`Please complete: ${nextRundown.missingRequiredFields.join(", ")}.`);
       return;
     }
-    setAnswers(nextAnswers);
+    setAnswers(completedAnswers);
     setRundown(nextRundown);
     setError(null);
     setStage("review");

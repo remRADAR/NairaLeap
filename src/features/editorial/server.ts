@@ -130,10 +130,20 @@ const getWordPressPosts = async (): Promise<EditorialPost[]> => {
   }
 };
 
+const toSortableDate = (label: string | undefined) => {
+  if (!label) return 0;
+  const time = new Date(label).getTime();
+  return Number.isNaN(time) ? 0 : time;
+};
+
+// Saved studio articles take precedence over the imported archive, but the merged feed
+// must stay in reverse-chronological order so the hero is always the newest story.
 const mergePublishedArticles = (base: EditorialPost[], saved: StudioArticle[]) => {
   const savedBySlug = new Map(saved.map((post) => [post.slug, post]));
   const remaining = base.filter((post) => !savedBySlug.has(post.slug));
-  return [...saved.filter((post) => post.status === "published"), ...remaining];
+  return [...saved.filter((post) => post.status === "published"), ...remaining].sort(
+    (a, b) => toSortableDate(b.date) - toSortableDate(a.date),
+  );
 };
 
 const toLegacyStudioArticle = (post: EditorialPost): StudioArticle => ({
