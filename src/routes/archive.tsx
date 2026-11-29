@@ -5,6 +5,7 @@ import { EditorialLayout } from "@/components";
 import { getEditorialPosts } from "@/features/editorial/server";
 import { withEditorialImageFallbacks } from "@/features/editorial/images";
 import { STUDIO_CHANGE_EVENT } from "@/features/editorial/studio";
+import { decodeHtmlEntities } from "@/lib/html-text";
 
 const slugify = (value: string) =>
   value
@@ -110,7 +111,7 @@ function ArticleArchivePage() {
                     search={{ topic: slugify(post.category) }}
                     className="absolute left-3 top-3 rounded-full bg-black/35 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] text-white backdrop-blur-sm hover:bg-[#7a2ce2]"
                   >
-                    {post.category}
+                    {decodeHtmlEntities(post.category)}
                   </Link>
                 </div>
                 <div className="p-5">
@@ -122,11 +123,11 @@ function ArticleArchivePage() {
                       href={`/articles/${post.slug}`}
                       className="transition-colors hover:text-[#7a2ce2]"
                     >
-                      {post.title}
+                      {decodeHtmlEntities(post.title)}
                     </a>
                   </h2>
                   <p className="mt-3 line-clamp-2 text-xs leading-5 text-[#77778a]">
-                    {post.excerpt}
+                    {decodeHtmlEntities(post.excerpt)}
                   </p>
                   <a
                     href={`/articles/${post.slug}`}

@@ -5,6 +5,7 @@ import { EditorialLayout } from "@/components";
 import { getEditorialPostBySlug, getEditorialPosts } from "@/features/editorial/server";
 import type { EditorialPostWithImage } from "@/features/editorial/images";
 import { STUDIO_CHANGE_EVENT } from "@/features/editorial/studio";
+import { decodeHtmlEntities, sanitizeArticleHtml } from "@/lib/html-text";
 
 export const Route = createFileRoute("/articles/$slug")({
   head: async ({ params }) => {
@@ -13,12 +14,14 @@ export const Route = createFileRoute("/articles/$slug")({
       meta: [
         {
           title: post
-            ? `${post.title} — NairaLeap — Indicator Drivers`
+            ? `${decodeHtmlEntities(post.title)} — NairaLeap — Indicator Drivers`
             : "Article — NairaLeap — Indicator Drivers",
         },
         {
           name: "description",
-          content: post?.excerpt ?? "Read the latest Nairaleap indicator story.",
+          content: decodeHtmlEntities(
+            post?.excerpt ?? "Read the latest Nairaleap indicator story.",
+          ),
         },
       ],
     };
@@ -74,7 +77,7 @@ function ArticlePage() {
         </Link>
         <header className="mt-8 border-b border-[#e9e9f0] pb-8">
           <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7a2ce2]">
-            {post.category}
+            {decodeHtmlEntities(post.category)}
           </p>
           <div
             className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-[#858598]"
@@ -83,7 +86,7 @@ function ArticlePage() {
             {post.categoryPath.map((segment, index) => (
               <span key={`${segment}-${index}`} className="inline-flex items-center gap-1">
                 {index > 0 && <span aria-hidden="true">/</span>}
-                <span>{segment}</span>
+                <span>{decodeHtmlEntities(segment)}</span>
               </span>
             ))}
           </div>
@@ -95,7 +98,7 @@ function ArticlePage() {
             />
           )}
           <h1 className="mt-4 text-3xl font-extrabold leading-tight tracking-[-0.04em] text-[#232336] sm:text-5xl">
-            {post.title}
+            {decodeHtmlEntities(post.title)}
           </h1>
           <div className="mt-5 flex items-center gap-2 text-xs text-[#858598]">
             <CalendarDays className="h-4 w-4" /> {post.date}
@@ -107,13 +110,16 @@ function ArticlePage() {
                   key={tag}
                   className="rounded-full bg-[#f7f2ff] px-3 py-1 text-[11px] font-semibold text-[#6f2bd4]"
                 >
-                  {tag}
+                  {decodeHtmlEntities(tag)}
                 </span>
               ))}
             </div>
           )}
         </header>
-        <div className="article-copy mt-9" dangerouslySetInnerHTML={{ __html: post.content }} />
+        <div
+          className="article-copy mt-9"
+          dangerouslySetInnerHTML={{ __html: sanitizeArticleHtml(post.content) }}
+        />
         <section
           aria-labelledby="article-intelligence-status-title"
           data-testid="article-intelligence-availability"
@@ -155,7 +161,7 @@ function ArticlePage() {
               params={{ slug: nextPost.slug }}
               className="mt-6 flex items-center justify-between rounded-xl bg-[#f7f2ff] px-4 py-4 text-sm font-bold text-[#5f20c9] hover:bg-[#efe5ff]"
             >
-              <span>Next story: {nextPost.title}</span>
+              <span>Next story: {decodeHtmlEntities(nextPost.title)}</span>
               <ArrowRight className="h-4 w-4 shrink-0" />
             </Link>
           )}

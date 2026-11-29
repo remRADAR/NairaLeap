@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "audit:intake": "bun run scripts/audit-service-intake.ts",
     "audit:insurance": "bun run scripts/audit-insurance.ts",
+    "audit:html-text": "bun test scripts/audit-html-text.test.ts",
     "audit:editorial-images": "node scripts/audit-editorial-images.mjs",
     "recover:editorial-images": "node scripts/recover-missing-editorial-images.mjs --search-fallback",
     "audit:leapbot-boundaries": "bun run scripts/audit-leapbot-boundaries.ts",

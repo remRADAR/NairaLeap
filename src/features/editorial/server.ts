@@ -26,6 +26,7 @@ import {
   type StudioArticle,
   type StudioCategory,
 } from "./studio";
+import { decodeHtmlEntities } from "@/lib/html-text";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 
 type WordPressTerm = { id?: number; name?: string; taxonomy?: string };
@@ -45,24 +46,14 @@ type WordPressPost = {
   };
 };
 
+// Tag stripping happens before decoding so encoded markup stays inert text.
 const stripHtml = (value: string) =>
-  decodeEntities(
+  decodeHtmlEntities(
     value
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ")
       .trim(),
   );
-const decodeEntities = (value: string) =>
-  value
-    .replace(/&#8217;|&#x2019;/gi, "’")
-    .replace(/&#8216;|&#x2018;/gi, "‘")
-    .replace(/&#8220;|&#x201c;/gi, "“")
-    .replace(/&#8221;|&#x201d;/gi, "”")
-    .replace(/&#038;|&#x26;|&amp;/gi, "&")
-    .replace(/&#8211;|&#x2013;/gi, "–")
-    .replace(/&#8212;|&#x2014;/gi, "—")
-    .replace(/&#039;|&#x27;|&apos;/gi, "'")
-    .replace(/&quot;/gi, '"');
 const getTerms = (post: WordPressPost) =>
   (post._embedded?.["wp:term"] ?? []).flat().filter((term) => term.name);
 const getTermNames = (post: WordPressPost, taxonomy: string) =>
@@ -79,7 +70,7 @@ const toDateLabel = (value: string | undefined) => {
       );
 };
 const normalizePost = (post: WordPressPost, index: number): EditorialPost | null => {
-  const title = decodeEntities(stripHtml(post.title?.rendered ?? ""));
+  const title = stripHtml(post.title?.rendered ?? "");
   const slug = post.slug?.trim();
   if (!title || !slug) return null;
   const categories = getTermNames(post, "category");
@@ -130,10 +121,20 @@ const getWordPressPosts = async (): Promise<EditorialPost[]> => {
   }
 };
 
+const toSortableDate = (label: string | undefined) => {
+  if (!label) return 0;
+  const time = new Date(label).getTime();
+  return Number.isNaN(time) ? 0 : time;
+};
+
+// Saved studio articles take precedence over the imported archive, but the merged feed
+// must stay in reverse-chronological order so the hero is always the newest story.
 const mergePublishedArticles = (base: EditorialPost[], saved: StudioArticle[]) => {
   const savedBySlug = new Map(saved.map((post) => [post.slug, post]));
   const remaining = base.filter((post) => !savedBySlug.has(post.slug));
-  return [...saved.filter((post) => post.status === "published"), ...remaining];
+  return [...saved.filter((post) => post.status === "published"), ...remaining].sort(
+    (a, b) => toSortableDate(b.date) - toSortableDate(a.date),
+  );
 };
 
 const toLegacyStudioArticle = (post: EditorialPost): StudioArticle => ({
