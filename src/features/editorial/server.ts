@@ -7,9 +7,11 @@ import {
   deleteEditorialCategory,
   findEditorialArticleOverride,
   getEditorialD1,
+  incrementEditorialView,
   listEditorialArticles,
   listAllEditorialArticles,
   listEditorialCategories,
+  listEditorialViewCounts,
   mergeCategories,
   readEditorialHomepage,
   toEditorialSummary,
@@ -153,7 +155,32 @@ export const getEditorialPosts = createServerFn({ method: "GET" }).handler(async
   return withEditorialImageFallbacks(mergePublishedArticles(base, saved).map(toEditorialSummary));
 });
 
+// View counts are additive analytics: if the views migration has not been applied yet the
+// homepage still renders, it just falls back to zero counts instead of failing the request.
+export const getEditorialViewCounts = createServerFn({ method: "GET" }).handler(async () => {
+  const db = await getEditorialD1();
+  if (!db) return {} as Record<string, number>;
+  try {
+    return await listEditorialViewCounts(db);
+  } catch {
+    return {} as Record<string, number>;
+  }
+});
+
 const editorialPostInput = z.object({ slug: z.string().min(1).max(240) });
+
+export const recordEditorialView = createServerFn({ method: "POST" })
+  .validator((input: unknown) => editorialPostInput.parse(input))
+  .handler(async ({ data }) => {
+    const db = await getEditorialD1();
+    if (!db) return { recorded: false };
+    try {
+      await incrementEditorialView(db, data.slug);
+      return { recorded: true };
+    } catch {
+      return { recorded: false };
+    }
+  });
 export const getEditorialPostBySlug = createServerFn({ method: "GET" })
   .validator((input: unknown) => editorialPostInput.parse(input))
   .handler(async ({ data }) => {

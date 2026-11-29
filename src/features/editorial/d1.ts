@@ -362,3 +362,22 @@ export const toEditorialSummary = (post: EditorialPost): EditorialPost => ({
   ...post,
   content: "",
 });
+
+export type EditorialViewCounts = Record<string, number>;
+
+export const listEditorialViewCounts = async (db: D1Database): Promise<EditorialViewCounts> => {
+  const result = await db
+    .prepare("select slug, views from editorial_article_views order by views desc limit 2000")
+    .all<{ slug: string; views: number }>();
+  return Object.fromEntries(result.results.map((row) => [row.slug, Number(row.views) || 0]));
+};
+
+export const incrementEditorialView = async (db: D1Database, slug: string): Promise<void> => {
+  await db
+    .prepare(
+      `insert into editorial_article_views (slug, views, updated_at) values (?1, 1, ?2)
+       on conflict(slug) do update set views = views + 1, updated_at = excluded.updated_at`,
+    )
+    .bind(slug, new Date().toISOString())
+    .run();
+};
