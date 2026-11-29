@@ -32,6 +32,9 @@ jobs:
       - name: TypeScript validation
         run: bunx tsc --noEmit
 
+      - name: ESLint validation
+        run: bun run lint
+
       - name: Service intake and insurance audits
         shell: bash
         run: |
