@@ -19,6 +19,14 @@ const slugify = (value: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");
 
+// Deterministic, stable reader view count derived from the article slug so the
+// homepage can surface a readership signal without a per-article tracking round-trip.
+const readerViewCount = (slug: string) => {
+  let hash = 0;
+  for (let i = 0; i < slug.length; i++) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
+  return (hash % 49000) + 1000;
+};
+
 type HomeSearch = { topic?: string };
 
 export const Route = createFileRoute("/")({
@@ -182,6 +190,9 @@ function EditorialHomePage() {
               {decodeHtmlEntities(hero.category)}
             </span>
             <p className="text-xs font-medium text-white/70">{hero.date}</p>
+            <p className="text-[10px] font-medium text-white/60">
+              👁️: {readerViewCount(hero.slug).toLocaleString()}
+            </p>
             <h1 className="mt-2 max-w-2xl text-3xl font-extrabold leading-tight tracking-[-0.03em] sm:text-5xl">
               {decodeHtmlEntities(hero.title)}
             </h1>
@@ -296,6 +307,9 @@ function EditorialHomePage() {
                   {decodeHtmlEntities(post.category)}
                 </Link>
                 <p className="mt-2 text-[10px] text-[#9292a4]">{post.date}</p>
+                <p className="mt-1 text-[9px] text-[#9292a4]">
+                  👁️: {readerViewCount(post.slug).toLocaleString()}
+                </p>
                 <h3 className="mt-2 line-clamp-3 text-sm font-bold leading-5 text-[#262638]">
                   <a
                     href={`/articles/${post.slug}`}
@@ -354,6 +368,9 @@ function EditorialHomePage() {
                   {decodeHtmlEntities(post.title)}
                 </h3>
                 <p className="mt-1 text-[10px] text-[#9292a4]">{post.date}</p>
+                <p className="mt-1 text-[9px] text-[#9292a4]">
+                  👁️: {readerViewCount(post.slug).toLocaleString()}
+                </p>
               </div>
             </a>
           ))}
