@@ -43,9 +43,7 @@ describe("sanitizeArticleHtml", () => {
   test("rejects javascript: and entity-obfuscated URLs", () => {
     expect(sanitizeArticleHtml('<a href="javascript:alert(1)">x</a>')).toBe("<a>x</a>");
     expect(sanitizeArticleHtml('<a href="javas&#99;ript:alert(1)">x</a>')).toBe("<a>x</a>");
-    expect(sanitizeArticleHtml('<img src="data:image/svg+xml;base64,PHN2Zz4=">')).toBe(
-      "<img />",
-    );
+    expect(sanitizeArticleHtml('<img src="data:image/svg+xml;base64,PHN2Zz4=">')).toBe("<img />");
   });
 
   test("keeps safe and protocol-relative URLs", () => {
@@ -58,9 +56,9 @@ describe("sanitizeArticleHtml", () => {
   });
 
   test("handles '>' inside quoted attributes without truncating the tag", () => {
-    expect(
-      sanitizeArticleHtml('<img src="https://x/y.png" alt="a > b"><p>after</p>'),
-    ).toBe('<img src="https://x/y.png" alt="a > b" /><p>after</p>');
+    expect(sanitizeArticleHtml('<img src="https://x/y.png" alt="a > b"><p>after</p>')).toBe(
+      '<img src="https://x/y.png" alt="a > b" /><p>after</p>',
+    );
   });
 
   test("removes comments, including those containing markup", () => {
@@ -71,9 +69,9 @@ describe("sanitizeArticleHtml", () => {
     expect(sanitizeArticleHtml('<a href="https://a.example" href="https://b.example">x</a>')).toBe(
       '<a href="https://a.example">x</a>',
     );
-    expect(sanitizeArticleHtml('<a href="https://a.example" href="javascript:alert(1)">x</a>')).toBe(
-      '<a href="https://a.example">x</a>',
-    );
+    expect(
+      sanitizeArticleHtml('<a href="https://a.example" href="javascript:alert(1)">x</a>'),
+    ).toBe('<a href="https://a.example">x</a>');
   });
 
   test("forces a safe rel on new-tab links", () => {
