@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   audits:
-    name: Run audits and HTML helper tests
+    name: Run typecheck, audits, HTML helper tests and build
     runs-on: ubuntu-latest
 
     steps:
@@ -28,6 +28,9 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: TypeScript validation
+        run: bunx tsc --noEmit
 
       - name: Service intake and insurance audits
         shell: bash
@@ -48,3 +51,6 @@ jobs:
 
       - name: HTML helper tests
         run: bun run audit:html-text
+
+      - name: Build application
+        run: bun run build
