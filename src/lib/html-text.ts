@@ -55,10 +55,6 @@ export function decodeHtmlEntities(value: string): string {
   });
 }
 
-export function cleanText(value: string): string {
-  return decodeHtmlEntities(value).replace(/\s+/g, " ").trim();
-}
-
 // Allowlist sanitizer for article HTML. Only a small set of safe, semantic tags and
 // attributes are retained; everything else (scripts, iframes, handlers, …) is
 // stripped. Text content of removed elements is preserved where reasonable.
@@ -135,16 +131,33 @@ const isSafeUrl = (value: string): boolean => {
 export function sanitizeArticleHtml(html: string): string {
   if (!html) return html;
 
-  // Remove script/style/iframe/object/embed/noscript blocks entirely (incl. contents).
+  // Remove dangerous elements together with their contents, then any stray opening
+  // tag left behind by an unclosed block (its text is inert once the tag is gone).
   let out = html.replace(
     /<(script|style|iframe|object|embed|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
     "",
   );
-  // Remove any remaining dangerous void tags.
   out = out.replace(/<(script|style|iframe|object|embed|noscript|template)\b[^>]*\/?>/gi, "");
+  // Comments may contain '>' and quotes, so remove them before scanning tags.
+  out = out.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
 
   // Process tags: keep allowlisted, drop others but keep their inner text.
   let result = "";
+  // Find the '>' that closes a tag, ignoring any that sit inside quoted attribute values.
+  const findTagEnd = (from: number) => {
+    let quote = "";
+    for (let j = from + 1; j < len; j += 1) {
+      const char = out[j];
+      if (quote) {
+        if (char === quote) quote = "";
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === ">") {
+        return j;
+      }
+    }
+    return -1;
+  };
   let i = 0;
   const len = out.length;
   while (i < len) {
@@ -154,8 +167,7 @@ export function sanitizeArticleHtml(html: string): string {
       break;
     }
     result += out.slice(i, lt);
-    // Find matching '>'
-    const gt = out.indexOf(">", lt);
+    const gt = findTagEnd(lt);
     if (gt === -1) {
       result += out.slice(lt);
       break;
@@ -163,11 +175,6 @@ export function sanitizeArticleHtml(html: string): string {
     const tagContent = out.slice(lt + 1, gt);
     i = gt + 1;
 
-    // Comment
-    if (tagContent.startsWith("!--")) {
-      // skip comment
-      continue;
-    }
     // Doctype / processing instruction
     if (tagContent.startsWith("!") || tagContent.startsWith("?")) {
       continue;
@@ -199,37 +206,29 @@ export function sanitizeArticleHtml(html: string): string {
     // Parse attributes
     const attrsStr = body.slice(nameMatch[0].length).trim();
     const attrs: string[] = [];
-    // Simple attribute parser
+    const seen = new Set<string>();
     const attrRegex = /([a-zA-Z_:][a-zA-Z0-9_:\-.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
     let m: RegExpExecArray | null;
     const allowedForTag = ALLOWED_ATTRS[tagName] ?? new Set();
     const globalAllowed = ALLOWED_ATTRS["*"];
     while ((m = attrRegex.exec(attrsStr)) !== null) {
       const attrName = m[1].toLowerCase();
-      const attrValue =
-        m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4] !== undefined ? m[4] : "";
-      const hasValue = m[0].includes("=");
+      const attrValue = m[2] ?? m[3] ?? m[4] ?? "";
+      const hasValue = m[2] !== undefined || m[3] !== undefined || m[4] !== undefined;
+      // The allowlist already excludes event handlers (on*) and style.
+      if (seen.has(attrName)) continue;
       if (!allowedForTag.has(attrName) && !globalAllowed.has(attrName)) continue;
-      // URL safety
-      if (attrName === "href" || attrName === "src") {
-        if (!isSafeUrl(attrValue)) continue;
-      }
-      // Event handlers (on*) already excluded by allowlist.
-      if (attrName.startsWith("on")) continue;
-      if (hasValue) {
-        attrs.push(`${attrName}="${attrValue.replace(/"/g, "&quot;")}"`);
-      } else {
-        attrs.push(attrName);
-      }
+      if ((attrName === "href" || attrName === "src") && !isSafeUrl(attrValue)) continue;
+      seen.add(attrName);
+      attrs.push(hasValue ? `${attrName}="${attrValue.replace(/"/g, "&quot;")}"` : attrName);
     }
 
-    // Force safe rel/target for links
-    if (tagName === "a") {
-      // ensure rel for target blank
-      const hasTargetBlank = attrs.some((a) => a === 'target="_blank"' || a === "target='_blank'");
-      if (hasTargetBlank && !attrs.some((a) => a.startsWith("rel="))) {
-        attrs.push('rel="noopener noreferrer"');
-      }
+    // A new-tab link always gets a safe rel, whatever the source markup claimed.
+    if (tagName === "a" && attrs.includes('target="_blank"')) {
+      const relIndex = attrs.findIndex((attr) => attr.startsWith("rel="));
+      const safeRel = 'rel="noopener noreferrer"';
+      if (relIndex === -1) attrs.push(safeRel);
+      else attrs[relIndex] = safeRel;
     }
 
     const attrString = attrs.length ? " " + attrs.join(" ") : "";
