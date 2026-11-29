@@ -1,0 +1,50 @@
+name: Audit NairaLeap
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nairaleap-audits-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audits:
+    name: Run audits and HTML helper tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out pull request head
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.21"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Service intake and insurance audits
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run audit:intake
+          bun run audit:insurance
+
+      - name: Editorial image audit
+        run: bun run audit:editorial-images
+
+      - name: LeapBot boundary audits
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run audit:leapbot-boundaries
+          bun run audit:leapbot-workflow-boundaries
+
+      - name: HTML helper tests
+        run: bun run audit:html-text
