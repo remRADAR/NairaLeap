@@ -2,7 +2,11 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, CalendarDays } from "lucide-react";
 import { useEffect, useState } from "react";
 import { EditorialLayout } from "@/components";
-import { getEditorialPostBySlug, getEditorialPosts } from "@/features/editorial/server";
+import {
+  getEditorialPostBySlug,
+  getEditorialPosts,
+  recordEditorialView,
+} from "@/features/editorial/server";
 import type { EditorialPostWithImage } from "@/features/editorial/images";
 import { STUDIO_CHANGE_EVENT } from "@/features/editorial/studio";
 import { decodeHtmlEntities, sanitizeArticleHtml } from "@/lib/html-text";
@@ -47,6 +51,18 @@ function ArticlePage() {
     Route.useLoaderData() as unknown as ArticleLoaderData;
   const [post, setPost] = useState(loadedPost);
   const [allPosts, setAllPosts] = useState(loadedPosts);
+  // One view per reader session per article, so reloads and fast navigation do not inflate
+  // the count. Analytics failures stay silent and never block the article itself.
+  useEffect(() => {
+    const storageKey = `nairaleap:view:${slug}`;
+    try {
+      if (window.sessionStorage.getItem(storageKey)) return;
+      window.sessionStorage.setItem(storageKey, "1");
+    } catch {
+      // Storage can be blocked; still count the read.
+    }
+    void recordEditorialView({ data: { slug } }).catch(() => undefined);
+  }, [slug]);
   useEffect(() => {
     let active = true;
     const refresh = async () => {

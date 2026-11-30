@@ -2,7 +2,11 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { EditorialLayout } from "@/components";
-import { getEditorialHomepage, getEditorialPosts } from "@/features/editorial/server";
+import {
+  getEditorialHomepage,
+  getEditorialPosts,
+  getEditorialViewCounts,
+} from "@/features/editorial/server";
 import { withEditorialImageFallbacks } from "@/features/editorial/images";
 import {
   STUDIO_CHANGE_EVENT,
@@ -19,23 +23,33 @@ const slugify = (value: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");
 
+type ViewCounts = Record<string, number>;
+
+const formatViewCount = (counts: ViewCounts, slug: string) =>
+  (counts[slug] ?? 0).toLocaleString("en-US");
+
 type HomeSearch = { topic?: string };
 
 export const Route = createFileRoute("/")({
   validateSearch: (search): HomeSearch =>
     typeof search.topic === "string" ? { topic: search.topic } : {},
-  loader: async () => ({
-    posts: (await getEditorialPosts()).slice(0, 24),
-    homepage: await getEditorialHomepage(),
-  }),
+  loader: async () => {
+    const [posts, homepage, viewCounts] = await Promise.all([
+      getEditorialPosts(),
+      getEditorialHomepage(),
+      getEditorialViewCounts(),
+    ]);
+    return { posts: posts.slice(0, 24), homepage, viewCounts };
+  },
   component: EditorialHomePage,
 });
 
 function EditorialHomePage() {
   const { topic } = Route.useSearch();
   const { locale, refreshTranslation } = useLocale();
-  const { posts, homepage } = Route.useLoaderData();
+  const { posts, homepage, viewCounts } = Route.useLoaderData();
   const [allPosts, setAllPosts] = useState(posts);
+  const [counts, setCounts] = useState<ViewCounts>(viewCounts);
   const [homepageSettings, setHomepageSettings] = useState<HomepageSettings>(homepage.settings);
   const [ads, setAds] = useState(homepage.ads);
   const [heroIndex, setHeroIndex] = useState(0);
@@ -43,14 +57,16 @@ function EditorialHomePage() {
   useEffect(() => {
     let active = true;
     const refresh = async () => {
-      const [nextPosts, nextHomepage] = await Promise.all([
+      const [nextPosts, nextHomepage, nextCounts] = await Promise.all([
         getEditorialPosts(),
         getEditorialHomepage(),
+        getEditorialViewCounts(),
       ]);
       if (!active) return;
       setAllPosts(withEditorialImageFallbacks(nextPosts));
       setHomepageSettings(nextHomepage.settings);
       setAds(nextHomepage.ads);
+      setCounts(nextCounts);
     };
     void refresh();
     window.addEventListener(STUDIO_CHANGE_EVENT, refresh);
@@ -182,6 +198,9 @@ function EditorialHomePage() {
               {decodeHtmlEntities(hero.category)}
             </span>
             <p className="text-xs font-medium text-white/70">{hero.date}</p>
+            <p className="text-[10px] font-medium text-white/60">
+              👁️: {formatViewCount(counts, hero.slug)}
+            </p>
             <h1 className="mt-2 max-w-2xl text-3xl font-extrabold leading-tight tracking-[-0.03em] sm:text-5xl">
               {decodeHtmlEntities(hero.title)}
             </h1>
@@ -296,6 +315,9 @@ function EditorialHomePage() {
                   {decodeHtmlEntities(post.category)}
                 </Link>
                 <p className="mt-2 text-[10px] text-[#9292a4]">{post.date}</p>
+                <p className="mt-1 text-[9px] text-[#9292a4]">
+                  👁️: {formatViewCount(counts, post.slug)}
+                </p>
                 <h3 className="mt-2 line-clamp-3 text-sm font-bold leading-5 text-[#262638]">
                   <a
                     href={`/articles/${post.slug}`}
@@ -354,6 +376,9 @@ function EditorialHomePage() {
                   {decodeHtmlEntities(post.title)}
                 </h3>
                 <p className="mt-1 text-[10px] text-[#9292a4]">{post.date}</p>
+                <p className="mt-1 text-[9px] text-[#9292a4]">
+                  👁️: {formatViewCount(counts, post.slug)}
+                </p>
               </div>
             </a>
           ))}
