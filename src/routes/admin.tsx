@@ -1,6 +1,7 @@
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import {
   useEffect,
+  useCallback,
   useMemo,
   useState,
   type ChangeEvent,
@@ -56,7 +57,9 @@ import {
   type StudioCategory,
 } from "@/features/editorial/studio";
 import {
+  getEditorialArchivePage,
   getEditorialStudioState,
+  listEditorialArchiveSlugs,
   runEditorialBulkAction,
   type EditorialBulkAction,
   saveEditorialArticle,
@@ -65,7 +68,11 @@ import {
   saveEditorialHomepage,
 } from "@/features/editorial/server";
 import { SERVICE_CATALOG } from "@/features/services/serviceCatalog";
-import { listAdminServiceRequests, updateAdminServiceRequest } from "@/features/service-requests";
+import {
+  exportAdminServiceRequests,
+  listAdminServiceRequests,
+  updateAdminServiceRequest,
+} from "@/features/service-requests";
 import { getAdminAccess } from "@/features/auth/server";
 import { useAuth } from "@/features/auth";
 
@@ -88,6 +95,20 @@ function AdminStudioPage() {
   const [workspace, setWorkspace] = useState<Workspace>("website");
   const [view, setView] = useState<AdminView>("overview");
   const [articles, setArticles] = useState<StudioArticle[]>([]);
+  const [archiveCounts, setArchiveCounts] = useState<
+    Record<StudioArticleLifecycle | "all", number>
+  >({
+    all: 0,
+    published: 0,
+    scheduled: 0,
+    draft: 0,
+    archived: 0,
+    trashed: 0,
+  });
+  // Bumped whenever the archive needs to re-read its current page (after a save, a bulk action or
+  // a studio-change event). The archive owns its own paging, so it refetches rather than being
+  // handed a full list.
+  const [archiveRefresh, setArchiveRefresh] = useState(0);
   const [categories, setCategories] = useState<StudioCategory[]>([]);
   const [homepage, setHomepage] = useState({
     settings: readHomepageSettings(),
@@ -100,16 +121,12 @@ function AdminStudioPage() {
   };
 
   const reload = async () => {
-    setArticles(readStudioArticles());
     setCategories(readStudioCategories());
+    setArchiveRefresh((current) => current + 1);
     try {
       const remote = await getEditorialStudioState();
-      const remoteSlugs = new Set(remote.articles.map((article) => article.slug));
-      setArticles([
-        ...remote.articles,
-        ...readStudioArticles().filter((article) => !remoteSlugs.has(article.slug)),
-      ]);
       setCategories(remote.categories);
+      setArchiveCounts(remote.counts);
       setHomepage({ settings: remote.settings, ads: remote.ads });
     } catch {
       // Local fallback keeps the studio usable before the Cloudflare binding is configured.
@@ -201,7 +218,7 @@ function AdminStudioPage() {
             {view === "overview" && workspace === "website" && (
               <Overview
                 workspace={workspace}
-                articles={articles}
+                counts={archiveCounts}
                 categories={categories}
                 onView={setView}
               />
@@ -210,7 +227,12 @@ function AdminStudioPage() {
               <HomepageStudio categories={categories} homepage={homepage} onSaved={setHomepage} />
             )}
             {view === "articles" && (
-              <ArticleStudio articles={articles} categories={categories} onSaved={reload} />
+              <ArticleStudio
+                categories={categories}
+                counts={archiveCounts}
+                refreshKey={archiveRefresh}
+                onSaved={reload}
+              />
             )}
             {view === "categories" && <CategoryStudio categories={categories} onChanged={reload} />}
             {view === "overview" && workspace === "portal" && <PortalOverview onView={setView} />}
@@ -366,36 +388,78 @@ function PortalServices() {
   );
 }
 
+const REQUEST_PAGE_SIZE = 10;
+
+type AdminRequestSort = "newest" | "oldest" | "customer-asc" | "customer-desc" | "status";
+
 function PortalRequests() {
   type AdminRequest = Awaited<ReturnType<typeof listAdminServiceRequests>>["requests"][number];
   const [requests, setRequests] = useState<AdminRequest[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [serviceFilter, setServiceFilter] = useState("all");
-  const [sortBy, setSortBy] = useState("newest");
+  const [sortBy, setSortBy] = useState<AdminRequestSort>("newest");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
-  const loadRequests = async (isRefresh = false) => {
-    setError("");
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-    try {
-      const result = await listAdminServiceRequests();
-      setRequests(result.requests);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "We could not load the request queue.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+  // Typing in the search box should not fire a query per keystroke.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  // Any filter, search or sort change starts again from the first page.
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedQuery, statusFilter, serviceFilter, sortBy]);
+
+  const loadRequests = useCallback(
+    async (isRefresh = false) => {
+      setError("");
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      try {
+        const result = await listAdminServiceRequests({
+          data: {
+            page,
+            pageSize: REQUEST_PAGE_SIZE,
+            status: statusFilter,
+            serviceId: serviceFilter,
+            query: debouncedQuery,
+            sortBy,
+          },
+        });
+        setRequests(result.requests);
+        setTotal(result.total);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "We could not load the request queue.");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [page, debouncedQuery, statusFilter, serviceFilter, sortBy],
+  );
 
   useEffect(() => {
     void loadRequests();
-  }, []);
+  }, [loadRequests]);
+
+  const pageCount = Math.max(1, Math.ceil(total / REQUEST_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageStart = total === 0 ? 0 : (currentPage - 1) * REQUEST_PAGE_SIZE + 1;
+  const pageEnd = Math.min(currentPage * REQUEST_PAGE_SIZE, total);
+
+  // A bulk status change or a filter can shrink the result set under the current page.
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
 
   const updateStatus = async (requestId: string, status: AdminRequest["status"]) => {
     setUpdatingId(requestId);
@@ -416,95 +480,70 @@ function PortalRequests() {
     }
   };
 
-  const visibleRequests = useMemo(() => {
-    const filtered = requests.filter((request) => {
-      const payload = request.submitted_payload as Record<string, unknown>;
-      const haystack = [
-        request.id,
-        request.user_id,
-        request.service_id,
-        request.status,
-        ...Object.values(payload).map((value) => String(value)),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return (
-        (statusFilter === "all" || request.status === statusFilter) &&
-        (serviceFilter === "all" || request.service_id === serviceFilter) &&
-        haystack.includes(query.trim().toLowerCase())
-      );
-    });
-
-    return [...filtered].sort((left, right) => {
-      const leftPayload = left.submitted_payload as Record<string, unknown>;
-      const rightPayload = right.submitted_payload as Record<string, unknown>;
-      const leftName = String(leftPayload.contactName ?? "Customer");
-      const rightName = String(rightPayload.contactName ?? "Customer");
-
-      if (sortBy === "oldest") {
-        return left.created_at.localeCompare(right.created_at);
-      }
-      if (sortBy === "customer-asc") {
-        return leftName.localeCompare(rightName);
-      }
-      if (sortBy === "customer-desc") {
-        return rightName.localeCompare(leftName);
-      }
-      if (sortBy === "status") {
-        return (
-          left.status.localeCompare(right.status) || right.created_at.localeCompare(left.created_at)
-        );
-      }
-      return right.created_at.localeCompare(left.created_at);
-    });
-  }, [query, requests, serviceFilter, sortBy, statusFilter]);
-
-  const exportCsv = () => {
-    const payloadKeys = Array.from(
-      new Set(
-        requests.flatMap((request) =>
-          Object.keys(request.submitted_payload as Record<string, unknown>),
+  const exportCsv = async () => {
+    setExporting(true);
+    setError("");
+    try {
+      // Export every request matching the current filters, not just the visible page.
+      const result = await exportAdminServiceRequests({
+        data: {
+          status: statusFilter,
+          serviceId: serviceFilter,
+          query: debouncedQuery,
+          sortBy,
+        },
+      });
+      const rowsSource = result.requests;
+      const payloadKeys = Array.from(
+        new Set(
+          rowsSource.flatMap((request) =>
+            Object.keys(request.submitted_payload as Record<string, unknown>),
+          ),
         ),
-      ),
-    );
-    const headers = [
-      "request_id",
-      "customer_id",
-      "service_id",
-      "status",
-      "source",
-      "created_at",
-      "updated_at",
-      ...payloadKeys,
-    ];
-    const csvValue = (value: unknown) => {
-      const text = value == null ? "" : typeof value === "string" ? value : JSON.stringify(value);
-      return `"${text.replaceAll('"', '""')}"`;
-    };
-    const rows = requests.map((request) => {
-      const payload = request.submitted_payload as Record<string, unknown>;
-      return [
-        request.id,
-        request.user_id,
-        request.service_id,
-        request.status,
-        request.source,
-        request.created_at,
-        request.updated_at,
-        ...payloadKeys.map((key) => payload[key]),
-      ]
-        .map(csvValue)
-        .join(",");
-    });
-    const blob = new Blob([[headers.map(csvValue).join(","), ...rows].join("\n")], {
-      type: "text/csv;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `nairaleap-customer-requests-${new Date().toISOString().slice(0, 10)}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+      );
+      const headers = [
+        "request_id",
+        "customer_id",
+        "service_id",
+        "status",
+        "source",
+        "created_at",
+        "updated_at",
+        ...payloadKeys,
+      ];
+      const csvValue = (value: unknown) => {
+        const text = value == null ? "" : typeof value === "string" ? value : JSON.stringify(value);
+        return `"${text.replaceAll('"', '""')}"`;
+      };
+      const rows = rowsSource.map((request) => {
+        const payload = request.submitted_payload as Record<string, unknown>;
+        return [
+          request.id,
+          request.user_id,
+          request.service_id,
+          request.status,
+          request.source,
+          request.created_at,
+          request.updated_at,
+          ...payloadKeys.map((key) => payload[key]),
+        ]
+          .map(csvValue)
+          .join(",");
+      });
+      const blob = new Blob([[headers.map(csvValue).join(","), ...rows].join("\n")], {
+        type: "text/csv;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `nairaleap-customer-requests-${new Date().toISOString().slice(0, 10)}.csv`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "We could not export the request queue.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -532,11 +571,11 @@ function PortalRequests() {
             </button>
             <button
               type="button"
-              onClick={exportCsv}
-              disabled={requests.length === 0}
+              onClick={() => void exportCsv()}
+              disabled={exporting || total === 0}
               className="inline-flex items-center gap-2 rounded-xl bg-[#7a2ce2] px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
             >
-              <Download className="h-3.5 w-3.5" /> Export CSV
+              <Download className="h-3.5 w-3.5" /> {exporting ? "Exporting…" : "Export CSV"}
             </button>
           </div>
         </div>
@@ -576,7 +615,7 @@ function PortalRequests() {
           </select>
           <select
             value={sortBy}
-            onChange={(event) => setSortBy(event.target.value)}
+            onChange={(event) => setSortBy(event.target.value as AdminRequestSort)}
             className="studio-input"
             aria-label="Sort customer requests"
           >
@@ -588,7 +627,7 @@ function PortalRequests() {
           </select>
         </div>
         <p className="mt-3 text-xs text-[#858598]">
-          Showing {visibleRequests.length} of {requests.length} customer requests
+          Showing {pageStart}–{pageEnd} of {total} customer requests
         </p>
       </div>
 
@@ -604,14 +643,14 @@ function PortalRequests() {
         <div className="rounded-2xl border border-[#e8e1f1] bg-white p-8 text-sm text-[#77778a]">
           Loading customer requests…
         </div>
-      ) : visibleRequests.length === 0 ? (
+      ) : requests.length === 0 ? (
         <div className="rounded-2xl border border-[#e8e1f1] bg-white p-8 text-center text-sm text-[#77778a]">
-          {requests.length === 0
+          {total === 0
             ? "No customer requests are available for this admin account."
             : "No requests match the current filters."}
         </div>
       ) : (
-        visibleRequests.map((request) => {
+        requests.map((request) => {
           const payload = request.submitted_payload as Record<string, unknown>;
           const service = SERVICE_CATALOG.find((item) => item.id === request.service_id);
           const email = typeof payload.contactEmail === "string" ? payload.contactEmail : "";
@@ -686,31 +725,70 @@ function PortalRequests() {
           );
         })
       )}
+
+      {total > 0 && (
+        <nav
+          aria-label="Customer request pages"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e8e1f1] bg-white px-4 py-3"
+        >
+          <p className="text-xs text-[#858598]">
+            Page {currentPage} of {pageCount}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setPage(1)}
+              disabled={currentPage <= 1 || loading}
+              className="rounded-lg border border-[#e5dafa] px-3 py-1.5 text-xs font-bold text-[#6f23dd] disabled:opacity-40"
+            >
+              First
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((value) => Math.max(1, value - 1))}
+              disabled={currentPage <= 1 || loading}
+              className="rounded-lg border border-[#e5dafa] px-3 py-1.5 text-xs font-bold text-[#6f23dd] disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
+              disabled={currentPage >= pageCount || loading}
+              className="rounded-lg border border-[#e5dafa] px-3 py-1.5 text-xs font-bold text-[#6f23dd] disabled:opacity-40"
+            >
+              Next
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage(pageCount)}
+              disabled={currentPage >= pageCount || loading}
+              className="rounded-lg border border-[#e5dafa] px-3 py-1.5 text-xs font-bold text-[#6f23dd] disabled:opacity-40"
+            >
+              Last
+            </button>
+          </div>
+        </nav>
+      )}
     </section>
   );
 }
 
 function Overview({
   workspace,
-  articles,
+  counts,
   categories,
   onView,
 }: {
   workspace: Workspace;
-  articles: StudioArticle[];
+  counts: Record<StudioArticleLifecycle | "all", number>;
   categories: StudioCategory[];
   onView: (view: AdminView) => void;
 }) {
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-3">
-        <Metric
-          label="Published articles"
-          value={
-            articles.filter((article) => getStudioArticleLifecycle(article) === "published").length
-          }
-          icon={BookOpen}
-        />
+        <Metric label="Published articles" value={counts.published} icon={BookOpen} />
         <Metric label="Available categories" value={categories.length} icon={FolderTree} />
         <Metric
           label="Active workspace"
@@ -1200,23 +1278,36 @@ function CategoryPicker({
 const ARCHIVE_PAGE_SIZE = 10;
 
 function ArticleStudio({
-  articles,
   categories,
+  counts,
+  refreshKey,
   onSaved,
 }: {
-  articles: StudioArticle[];
   categories: StudioCategory[];
+  counts: Record<StudioArticleLifecycle | "all", number>;
+  refreshKey: number;
   onSaved: () => void;
 }) {
   const roots = useMemo(() => categories.filter((category) => category.parent === 0), [categories]);
   const [tagOptions, setTagOptions] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  // The full article being edited. Held separately from the page list because the archive is
+  // paged: after a save or a bulk action the row may no longer be on the visible page, and the
+  // editor must not lose its content when that happens.
+  const [editingArticle, setEditingArticle] = useState<StudioArticle | null>(null);
   const [lifecycleFilter, setLifecycleFilter] = useState<"all" | StudioArticleLifecycle>("all");
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkCategoryId, setBulkCategoryId] = useState<number | "">("");
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
+  // The archive is paged in SQL, so the component holds only the current page plus the real total.
+  const [pageArticles, setPageArticles] = useState<StudioArticle[]>([]);
+  const [total, setTotal] = useState(0);
+  const [archiveLoading, setArchiveLoading] = useState(true);
+  const [archiveError, setArchiveError] = useState("");
+  // Debounced search: typing should not fire a query per keystroke.
+  const [searchTerm, setSearchTerm] = useState("");
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const [categoryIds, setCategoryIds] = useState<number[]>(roots[0] ? [roots[0].id] : []);
@@ -1235,73 +1326,107 @@ function ArticleStudio({
     .filter((category): category is StudioCategory => Boolean(category));
   const selectedCategory = selectedCategories[0] ?? roots[0];
   // The archive is the single place an admin finds anything they posted, so it lists every
-  // lifecycle state. The old version dropped anything that was not draft/scheduled, which is
-  // exactly why a published article vanished from the portal.
-  const filteredArticles = useMemo(
-    () =>
-      articles.filter((article) => {
-        const lifecycle = getStudioArticleLifecycle(article);
-        const matchesStatus = lifecycleFilter === "all" || lifecycle === lifecycleFilter;
-        const needle = query.trim().toLowerCase();
-        const matchesQuery =
-          !needle ||
-          [article.title, article.category, article.author, ...article.tags].some((value) =>
-            value.toLowerCase().includes(needle),
-          );
-        return matchesStatus && matchesQuery;
-      }),
-    [articles, query, lifecycleFilter],
-  );
-  // The archive is paginated 10 at a time so the admin can page through the whole archive
-  // instead of scrolling a 500-row list. The page is clamped rather than trusted, because a
-  // bulk action or a filter change can shrink the result set under the current page.
-  const pageCount = Math.max(1, Math.ceil(filteredArticles.length / ARCHIVE_PAGE_SIZE));
+  // lifecycle state. Paging happens in SQL: this component asks for one page and receives the
+  // real total, so the archive has no row ceiling.
+  const pageCount = Math.max(1, Math.ceil(total / ARCHIVE_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
-  const pagedArticles = useMemo(
-    () =>
-      filteredArticles.slice(
-        (currentPage - 1) * ARCHIVE_PAGE_SIZE,
-        currentPage * ARCHIVE_PAGE_SIZE,
-      ),
-    [filteredArticles, currentPage],
-  );
-  const pageStart = filteredArticles.length === 0 ? 0 : (currentPage - 1) * ARCHIVE_PAGE_SIZE + 1;
-  const pageEnd = Math.min(currentPage * ARCHIVE_PAGE_SIZE, filteredArticles.length);
+  const pageStart = total === 0 ? 0 : (currentPage - 1) * ARCHIVE_PAGE_SIZE + 1;
+  const pageEnd = Math.min(currentPage * ARCHIVE_PAGE_SIZE, total);
+  // Debounce the search box so a query is not fired on every keystroke.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearchTerm(query.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
   // A new filter or search always starts at page 1, otherwise the admin lands on an empty page.
   useEffect(() => {
     setPage(1);
-  }, [lifecycleFilter, query]);
+  }, [lifecycleFilter, searchTerm]);
+  // Fetch the current page. `refreshKey` is bumped by the parent after a save or bulk action, and
+  // `page`/`currentPage` are dependencies so a clamped page re-reads rather than showing stale rows.
+  useEffect(() => {
+    let active = true;
+    setArchiveLoading(true);
+    void getEditorialArchivePage({
+      data: {
+        lifecycle: lifecycleFilter,
+        query: searchTerm,
+        page: currentPage,
+        pageSize: ARCHIVE_PAGE_SIZE,
+      },
+    })
+      .then((result) => {
+        if (!active) return;
+        setPageArticles(result.articles);
+        setTotal(result.total);
+        setArchiveError("");
+      })
+      .catch((caught) => {
+        if (!active) return;
+        // Fall back to the local preview store so the studio still works before D1 is configured.
+        const local = readStudioArticles().filter((article) => {
+          const lifecycle = getStudioArticleLifecycle(article);
+          const matchesStatus = lifecycleFilter === "all" || lifecycle === lifecycleFilter;
+          const needle = searchTerm.toLowerCase();
+          const matchesQuery =
+            !needle ||
+            [article.title, article.category, article.author, ...article.tags].some((value) =>
+              value.toLowerCase().includes(needle),
+            );
+          return matchesStatus && matchesQuery;
+        });
+        setPageArticles(
+          local.slice((currentPage - 1) * ARCHIVE_PAGE_SIZE, currentPage * ARCHIVE_PAGE_SIZE),
+        );
+        setTotal(local.length);
+        setArchiveError(
+          caught instanceof Error
+            ? `${caught.message} Showing the local preview archive instead.`
+            : "Showing the local preview archive instead.",
+        );
+      })
+      .finally(() => {
+        if (active) setArchiveLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [lifecycleFilter, searchTerm, currentPage, refreshKey]);
   // If a bulk action shrinks the archive under the current page, pull the stored page back in
   // range so the next "Next"/"Prev" click moves from what the admin is actually looking at.
   useEffect(() => {
     setPage((current) => (current > pageCount ? pageCount : current));
   }, [pageCount]);
-  const lifecycleCounts = useMemo(() => {
-    const counts: Record<"all" | StudioArticleLifecycle, number> = {
-      all: articles.length,
-      published: 0,
-      scheduled: 0,
-      draft: 0,
-      archived: 0,
-      trashed: 0,
-    };
-    for (const article of articles) counts[getStudioArticleLifecycle(article)] += 1;
-    return counts;
-  }, [articles]);
-  const allFilteredSelected =
-    filteredArticles.length > 0 &&
-    filteredArticles.every((article) => selectedSlugs.includes(article.slug));
+  const lifecycleCounts = counts;
+  const allFilteredSelected = total > 0 && selectedSlugs.length >= total;
   const toggleSlug = (slug: string) =>
     setSelectedSlugs((current) =>
       current.includes(slug) ? current.filter((item) => item !== slug) : [...current, slug],
     );
-  const toggleAllFiltered = () =>
-    setSelectedSlugs((current) => {
-      const filtered = filteredArticles.map((article) => article.slug);
-      if (filtered.every((slug) => current.includes(slug)))
-        return current.filter((slug) => !filtered.includes(slug));
-      return Array.from(new Set([...current, ...filtered]));
-    });
+  // "Select all in this filter" spans the whole filter, not just the visible page — bulk actions
+  // are the reason selection exists. The slugs are fetched from the server so this works for an
+  // archive of any size; the bulk endpoint caps how many rows one action may touch, so a truncated
+  // list is reported rather than silently acting on a subset.
+  const toggleAllFiltered = async () => {
+    if (allFilteredSelected) {
+      setSelectedSlugs([]);
+      return;
+    }
+    try {
+      const result = await listEditorialArchiveSlugs({
+        data: { lifecycle: lifecycleFilter, query: searchTerm },
+      });
+      setSelectedSlugs(result.slugs);
+      if (result.truncated) {
+        setMessage(
+          `Selected the first ${result.slugs.length} of ${result.total} matching articles. Bulk actions are capped per run — repeat to cover the rest.`,
+        );
+      }
+    } catch (caught) {
+      setMessage(
+        caught instanceof Error ? caught.message : "Could not select every article in this filter.",
+      );
+    }
+  };
   const runBulk = async (action: EditorialBulkAction, category?: StudioCategory) => {
     if (selectedSlugs.length === 0 || bulkBusy) return;
     if (action === "retag" && !category) {
@@ -1359,9 +1484,8 @@ function ArticleStudio({
     };
   }, []);
   useEffect(() => {
-    if (!selectedId) return;
-    const article = articles.find((item) => item.id === selectedId);
-    if (!article) return;
+    if (!selectedId || !editingArticle) return;
+    const article = editingArticle;
     setTitle(article.title);
     setSlug(article.slug);
     setCategoryIds(article.categoryIds?.length ? article.categoryIds : [article.categoryId]);
@@ -1384,9 +1508,10 @@ function ArticleStudio({
         ? "Editing an imported legacy article. Saving creates a managed studio override."
         : "",
     );
-  }, [selectedId, articles]);
+  }, [selectedId, editingArticle]);
   const resetEditor = () => {
     setSelectedId(null);
+    setEditingArticle(null);
     setTitle("");
     setSlug("");
     setCategoryIds(roots[0] ? [roots[0].id] : []);
@@ -1477,6 +1602,7 @@ function ArticleStudio({
         },
       });
       setSelectedId(result.article.id);
+      setEditingArticle(result.article);
       setStatus(result.article.status);
       setMessage(
         nextStatus === "published"
@@ -1489,6 +1615,7 @@ function ArticleStudio({
       const remaining = readStudioArticles().filter((article) => article.id !== localArticle.id);
       saveStudioArticles([localArticle, ...remaining]);
       setSelectedId(localArticle.id);
+      setEditingArticle(localArticle);
       setStatus(nextStatus);
       setMessage(
         caught instanceof Error
@@ -1556,7 +1683,7 @@ function ArticleStudio({
               aria-label="Select all articles in this filter"
               className="h-4 w-4 accent-[#7a2ce2]"
             />
-            Select all in filter ({filteredArticles.length})
+            Select all in filter ({total})
           </label>
           <span className="text-[11px] text-[#858598]">{selectedSlugs.length} selected</span>
         </div>
@@ -1651,12 +1778,21 @@ function ArticleStudio({
           </div>
         ) : null}
         <div className="mt-4 grid gap-2">
-          {filteredArticles.length === 0 ? (
+          {archiveError ? (
+            <p className="rounded-xl border border-[#f3d6d2] bg-[#fdf6f5] px-4 py-3 text-[11px] text-[#b42318]">
+              {archiveError}
+            </p>
+          ) : null}
+          {archiveLoading && pageArticles.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[#ddd3ea] px-4 py-6 text-center text-sm text-[#77778a]">
+              Loading the archive…
+            </p>
+          ) : total === 0 ? (
             <p className="rounded-xl border border-dashed border-[#ddd3ea] px-4 py-6 text-center text-sm text-[#77778a]">
               No articles match this archive filter.
             </p>
           ) : (
-            pagedArticles.map((article) => {
+            pageArticles.map((article) => {
               const lifecycle = getStudioArticleLifecycle(article);
               const badge =
                 lifecycle === "published"
@@ -1683,7 +1819,10 @@ function ArticleStudio({
                   />
                   <button
                     type="button"
-                    onClick={() => setSelectedId(article.id)}
+                    onClick={() => {
+                      setSelectedId(article.id);
+                      setEditingArticle(article);
+                    }}
                     className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                   >
                     <span className="min-w-0">
@@ -1708,10 +1847,10 @@ function ArticleStudio({
             })
           )}
         </div>
-        {filteredArticles.length > 0 ? (
+        {total > 0 ? (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#eeeaf6] pt-4">
             <span className="text-[11px] text-[#858598]">
-              Showing {pageStart}–{pageEnd} of {filteredArticles.length}
+              Showing {pageStart}–{pageEnd} of {total}
             </span>
             <div className="flex items-center gap-1.5">
               <button

@@ -2,7 +2,10 @@ import { ArrowLeft, ArrowRight, Check, Sparkles } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { SERVICE_INTELLIGENCE_MAP } from "@/features/service-intelligence-catalog";
-import { getPendingGuideServiceId } from "@/features/service-intake/pendingGuide";
+import {
+  getPendingGuideRole,
+  getPendingGuideServiceId,
+} from "@/features/service-intake/pendingGuide";
 import type { ServiceDefinition } from "@/features/services/serviceCatalog";
 import { getServiceRoleProfile } from "@/features/services/serviceRoleCatalog";
 import { Container } from "@/components";
@@ -21,7 +24,9 @@ export function ServiceLandingPage({ service }: ServiceLandingPageProps) {
 
   useEffect(() => {
     if (getPendingGuideServiceId() === service.id) {
-      setOnboardingRole("customer");
+      // Restore the role the draft was started with. Hard-coding "customer" here
+      // silently converted a seller's request into a customer request after sign-in.
+      setOnboardingRole(getPendingGuideRole() ?? "customer");
       setGuideOpen(true);
     }
   }, [service.id]);
@@ -163,6 +168,7 @@ export function ServiceLandingPage({ service }: ServiceLandingPageProps) {
         onboardingRole={onboardingRole}
         open={guideOpen}
         onOpenChange={setGuideOpen}
+        onBack={() => setGuideOpen(false)}
       />
     </>
   );

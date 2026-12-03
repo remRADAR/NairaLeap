@@ -352,7 +352,12 @@ function questionTypeForField(type: BlueprintFieldType): Question["type"] {
 }
 
 const SERVICE_CHOICE_ALIASES: Partial<Record<ServiceId, Record<string, string>>> = {
-  mortgage: { propertyType: "mortgagePropertyType" },
+  mortgage: {
+    propertyType: "mortgagePropertyType",
+    // `mortgageTimeline` had no choice set of its own, so it fell back to a single
+    // "not-sure" option and every mortgage request was submitted with that value.
+    mortgageTimeline: "timeline",
+  },
 };
 
 function choiceKeyForField(field: BlueprintField, serviceId?: ServiceId): string {

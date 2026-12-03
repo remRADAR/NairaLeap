@@ -14,8 +14,12 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { AppLayout, BrandButton, Container, GlassCard } from "@/components";
-import { NairaLeapGuideContainer } from "@/components/ui/NairaLeapGuideContainer";
+import {
+  NairaLeapGuideContainer,
+  type OnboardingRole,
+} from "@/components/ui/NairaLeapGuideContainer";
 import { SERVICE_CATALOG, type ServiceDefinition } from "@/features/services/serviceCatalog";
+import { getServiceRoleProfile } from "@/features/services/serviceRoleCatalog";
 
 export const Route = createFileRoute("/mortgage")({
   head: () => ({
@@ -125,6 +129,13 @@ const MORTGAGE_OFFERINGS: MortgageOffering[] = [
 
 function MortgagePage() {
   const [guideOpen, setGuideOpen] = useState(false);
+  const [onboardingRole, setOnboardingRole] = useState<OnboardingRole>("customer");
+  const roleProfile = MORTGAGE_SERVICE ? getServiceRoleProfile(MORTGAGE_SERVICE.id) : null;
+
+  const startOnboarding = (role: OnboardingRole) => {
+    setOnboardingRole(role);
+    setGuideOpen(true);
+  };
 
   return (
     <AppLayout>
@@ -147,8 +158,20 @@ function MortgagePage() {
               suitable verified finance partner where available.
             </p>
             <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-              <BrandButton className="min-h-12 px-6 text-base" onClick={() => setGuideOpen(true)}>
-                Start mortgage guide
+              <BrandButton
+                className="min-h-12 px-6 text-base"
+                data-testid="mortgage-start-customer"
+                onClick={() => startOnboarding("customer")}
+              >
+                {roleProfile?.customer.label ?? "Start mortgage guide"}
+              </BrandButton>
+              <BrandButton
+                variant="ghost"
+                className="min-h-12 px-6 text-base"
+                data-testid="mortgage-start-seller"
+                onClick={() => startOnboarding("seller")}
+              >
+                {roleProfile?.seller.label ?? "I provide mortgage services"}
               </BrandButton>
               <a
                 href="#mortgage-services"
@@ -157,6 +180,10 @@ function MortgagePage() {
                 Explore mortgage services
               </a>
             </div>
+            <p className="mx-auto mt-4 max-w-2xl text-xs leading-relaxed text-muted-foreground">
+              Choose the option that describes you. Lenders, developers and finance partners get the
+              provider question set; everyone else gets the borrower set.
+            </p>
             <p className="mx-auto mt-5 max-w-2xl text-xs leading-relaxed text-muted-foreground">
               Nairaleap does not approve loans, set rates, validate title, or issue a binding offer.
               Eligibility, affordability, terms, approval and disbursement remain subject to partner
@@ -226,7 +253,11 @@ function MortgagePage() {
                   disbursement outcome is promised in the portal.
                 </p>
               </div>
-              <BrandButton variant="ghost" className="min-h-11" onClick={() => setGuideOpen(true)}>
+              <BrandButton
+                variant="ghost"
+                className="min-h-11"
+                onClick={() => startOnboarding("customer")}
+              >
                 Get started
               </BrandButton>
             </div>
@@ -236,8 +267,10 @@ function MortgagePage() {
 
       <NairaLeapGuideContainer
         service={MORTGAGE_SERVICE}
+        onboardingRole={onboardingRole}
         open={guideOpen}
         onOpenChange={setGuideOpen}
+        onBack={() => setGuideOpen(false)}
       />
     </AppLayout>
   );

@@ -193,6 +193,174 @@ export const listStudioEditorialArticles = async (
   return result.results.map(rowToArticle);
 };
 
+/**
+ * Server-side archive paging.
+ *
+ * The studio archive used to fetch a capped set of rows and page through it in the browser, which
+ * meant the archive silently ended at the cap. Paging now happens in SQL: the caller asks for one
+ * page and gets that page's rows plus the real total for the current lifecycle filter and search,
+ * so there is no row ceiling at all.
+ *
+ * The lifecycle predicates below MUST stay in step with `getStudioArticleLifecycle` in studio.ts,
+ * whose precedence is trashed > archived > published > scheduled > draft. A row is in exactly one
+ * bucket, which is what makes the per-bucket counts add up to the "all" count.
+ */
+export type StudioArchiveLifecycle =
+  "all" | "published" | "scheduled" | "draft" | "archived" | "trashed";
+
+export type StudioArchiveCounts = Record<StudioArchiveLifecycle, number>;
+
+const LIFECYCLE_SQL: Record<StudioArchiveLifecycle, string> = {
+  all: "1 = 1",
+  trashed: "deleted_at is not null",
+  archived: "deleted_at is null and archived_at is not null",
+  published: "deleted_at is null and archived_at is null and status = 'published'",
+  scheduled: "deleted_at is null and archived_at is null and status = 'scheduled'",
+  draft: "deleted_at is null and archived_at is null and status = 'draft'",
+};
+
+export const isStudioArchiveLifecycle = (value: unknown): value is StudioArchiveLifecycle =>
+  typeof value === "string" && value in LIFECYCLE_SQL;
+
+/**
+ * Build the WHERE clause for a lifecycle filter plus a free-text search. The search mirrors the
+ * client-side matcher (title, category, author, tags) so the two never disagree about what
+ * "matching" means. `%` and `_` in the needle are escaped so a literal search cannot widen itself.
+ */
+const archiveWhere = (lifecycle: StudioArchiveLifecycle, query: string) => {
+  const clauses = [LIFECYCLE_SQL[lifecycle] ?? LIFECYCLE_SQL.all];
+  const binds: string[] = [];
+  const needle = query.trim().toLowerCase();
+  if (needle) {
+    const like = `%${needle.replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
+    clauses.push(
+      `(lower(title) like ?1 escape '\\' or lower(category) like ?1 escape '\\'
+        or lower(author) like ?1 escape '\\' or lower(tags) like ?1 escape '\\')`,
+    );
+    binds.push(like);
+  }
+  return { where: clauses.join(" and "), binds };
+};
+
+export const readStudioArchivePage = async (
+  db: D1Database,
+  scope: {
+    lifecycle: StudioArchiveLifecycle;
+    query: string;
+    page: number;
+    pageSize: number;
+  },
+): Promise<{ articles: StudioArticle[]; total: number }> => {
+  const { where, binds } = archiveWhere(scope.lifecycle, scope.query);
+  // Clamp rather than trust: these come from the client and are interpolated into the SQL.
+  const pageSize = Math.min(Math.max(Math.trunc(scope.pageSize) || 10, 1), 100);
+  const page = Math.max(Math.trunc(scope.page) || 1, 1);
+  const offset = (page - 1) * pageSize;
+  const countStatement = db.prepare(
+    `select count(*) as total from editorial_articles where ${where}`,
+  );
+  const pageStatement = db.prepare(
+    `select ${ARTICLE_COLUMNS}
+       from editorial_articles
+      where ${where}
+      order by coalesce(updated_at, created_at) desc, slug asc
+      limit ${pageSize} offset ${offset}`,
+  );
+  const [countResult, pageResult] = await Promise.all([
+    binds.length
+      ? countStatement.bind(...binds).first<{ total: number }>()
+      : countStatement.first<{ total: number }>(),
+    binds.length
+      ? pageStatement.bind(...binds).all<EditorialArticleRow>()
+      : pageStatement.all<EditorialArticleRow>(),
+  ]);
+  return {
+    articles: pageResult.results.map(rowToArticle),
+    total: Number(countResult?.total ?? 0),
+  };
+};
+
+/**
+ * Per-lifecycle totals in one round trip. These are deliberately independent of the search box:
+ * the filter dropdown shows how much exists in each bucket, while "Showing X–Y of N" reflects the
+ * search. That is the behaviour the archive already had, kept so the counts do not jump around
+ * while the admin types.
+ */
+export const readStudioArchiveCounts = async (db: D1Database): Promise<StudioArchiveCounts> => {
+  const row = await db
+    .prepare(
+      `select
+         count(*) as all_count,
+         sum(case when deleted_at is not null then 1 else 0 end) as trashed,
+         sum(case when deleted_at is null and archived_at is not null then 1 else 0 end) as archived,
+         sum(case when deleted_at is null and archived_at is null and status = 'published' then 1 else 0 end) as published,
+         sum(case when deleted_at is null and archived_at is null and status = 'scheduled' then 1 else 0 end) as scheduled,
+         sum(case when deleted_at is null and archived_at is null and status = 'draft' then 1 else 0 end) as draft
+       from editorial_articles`,
+    )
+    .first<Record<string, number | null>>();
+  return {
+    all: Number(row?.all_count ?? 0),
+    published: Number(row?.published ?? 0),
+    scheduled: Number(row?.scheduled ?? 0),
+    draft: Number(row?.draft ?? 0),
+    archived: Number(row?.archived ?? 0),
+    trashed: Number(row?.trashed ?? 0),
+  };
+};
+
+/**
+ * Every slug matching a filter, for "select all in this filter". Slugs only — no article bodies —
+ * so this stays small even for a large archive. Capped because the bulk endpoint bounds how many
+ * rows one action may touch; the caller is told when the list was truncated.
+ */
+export const listStudioArchiveSlugs = async (
+  db: D1Database,
+  scope: { lifecycle: StudioArchiveLifecycle; query: string; limit: number },
+): Promise<{ slugs: string[]; total: number; truncated: boolean }> => {
+  const { where, binds } = archiveWhere(scope.lifecycle, scope.query);
+  const limit = Math.min(Math.max(Math.trunc(scope.limit) || 200, 1), 2000);
+  const countStatement = db.prepare(
+    `select count(*) as total from editorial_articles where ${where}`,
+  );
+  const slugStatement = db.prepare(
+    `select slug from editorial_articles where ${where}
+      order by coalesce(updated_at, created_at) desc, slug asc
+      limit ${limit}`,
+  );
+  const [countResult, slugResult] = await Promise.all([
+    binds.length
+      ? countStatement.bind(...binds).first<{ total: number }>()
+      : countStatement.first<{ total: number }>(),
+    binds.length
+      ? slugStatement.bind(...binds).all<{ slug: string }>()
+      : slugStatement.all<{ slug: string }>(),
+  ]);
+  const total = Number(countResult?.total ?? 0);
+  const slugs = slugResult.results.map((row) => row.slug);
+  return { slugs, total, truncated: total > slugs.length };
+};
+
+/**
+ * Which of these slugs already exist as managed studio rows. The archive merges imported
+ * WordPress stories in as read-only rows, and a story that has been opened and saved in the studio
+ * must not appear twice — so the merge needs to know which imported slugs are already managed.
+ * Scoped to the handful of imported slugs rather than reading every slug in the table.
+ */
+export const listExistingEditorialSlugs = async (
+  db: D1Database,
+  slugs: readonly string[],
+): Promise<Set<string>> => {
+  const unique = Array.from(new Set(slugs.filter(Boolean)));
+  if (unique.length === 0) return new Set();
+  const placeholders = unique.map((_, index) => `?${index + 1}`).join(", ");
+  const result = await db
+    .prepare(`select slug from editorial_articles where slug in (${placeholders})`)
+    .bind(...unique)
+    .all<{ slug: string }>();
+  return new Set(result.results.map((row) => row.slug));
+};
+
 // Published rows still include archived articles so `findEditorialArticleOverride` behaviour is
 // unchanged for the public article route.
 export const listAllEditorialArticles = async (db: D1Database): Promise<StudioArticle[]> => {

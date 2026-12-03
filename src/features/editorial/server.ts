@@ -18,9 +18,15 @@ import {
   listAllEditorialArticles,
   listEditorialCategories,
   listEditorialViewCounts,
+  listExistingEditorialSlugs,
+  listStudioArchiveSlugs,
   listStudioEditorialArticles,
   mergeCategories,
   readEditorialHomepage,
+  readStudioArchiveCounts,
+  readStudioArchivePage,
+  isStudioArchiveLifecycle,
+  type StudioArchiveLifecycle,
   toEditorialSummary,
   upsertEditorialArticle,
   upsertEditorialCategory,
@@ -220,13 +226,142 @@ export const getEditorialHomepage = createServerFn({ method: "GET" }).handler(as
 });
 
 /**
- * The admin archive feed. It intentionally returns EVERY lifecycle state — draft, scheduled,
- * published, archived and trashed — because the studio's archive list is where an admin finds and
- * re-edits what they posted. The previous implementation filtered to draft/scheduled only, which
- * is why an article disappeared from the admin portal the moment it was published.
+ * Imported WordPress stories that are not yet managed studio rows. They are read-only in the
+ * archive until an admin opens one and saves it, which creates a studio override.
  *
- * Imported WordPress stories are appended as read-only "legacy" rows so the archive is a complete
- * picture of what the site publishes, and each one can be opened into a managed studio override.
+ * This set is bounded (the WordPress feed is capped at 24 posts, and the static fallback is a
+ * fixed array), so it can be merged into a server-paged archive without a row ceiling. Imported
+ * stories are always published, so they only ever belong to the "all" and "published" filters.
+ */
+const getLegacyArchiveRows = async (
+  db: D1Database | null,
+  lifecycle: StudioArchiveLifecycle,
+  query: string,
+): Promise<StudioArticle[]> => {
+  if (lifecycle !== "all" && lifecycle !== "published") return [];
+  const posts = await getWordPressPosts();
+  const existing = db
+    ? await listExistingEditorialSlugs(
+        db,
+        posts.map((post) => post.slug),
+      )
+    : new Set<string>();
+  const needle = query.trim().toLowerCase();
+  return posts
+    .filter((post) => !existing.has(post.slug))
+    .map(toLegacyStudioArticle)
+    .filter(
+      (article) =>
+        !needle ||
+        [article.title, article.category, article.author, ...article.tags].some((value) =>
+          value.toLowerCase().includes(needle),
+        ),
+    )
+    .sort((a, b) => toSortableDate(b.date) - toSortableDate(a.date));
+};
+
+const archivePageInput = z.object({
+  lifecycle: z.string().optional(),
+  query: z.string().max(240).optional(),
+  page: z.number().int().min(1).max(100_000).optional(),
+  pageSize: z.number().int().min(1).max(100).optional(),
+});
+
+/**
+ * One page of the admin archive, paged in SQL.
+ *
+ * Managed studio rows come from D1 with a real `count(*)` total, so the archive has no row
+ * ceiling. Imported WordPress stories are appended after the managed rows (they are read-only and
+ * always published), and the page window is assembled across the two so a page that straddles the
+ * boundary is still exactly `pageSize` rows.
+ */
+export const getEditorialArchivePage = createServerFn({ method: "GET" })
+  .validator((input: unknown) => archivePageInput.parse(input ?? {}))
+  .handler(async ({ data }) => {
+    await requireAdmin();
+    const lifecycle: StudioArchiveLifecycle = isStudioArchiveLifecycle(data.lifecycle)
+      ? data.lifecycle
+      : "all";
+    const query = data.query ?? "";
+    const pageSize = data.pageSize ?? 10;
+    const page = data.page ?? 1;
+    const db = await getEditorialD1();
+    if (!db) {
+      const legacy = await getLegacyArchiveRows(null, lifecycle, query);
+      const start = (page - 1) * pageSize;
+      return {
+        articles: legacy.slice(start, start + pageSize),
+        total: legacy.length,
+        page,
+        pageSize,
+        counts: {
+          all: legacy.length,
+          published: legacy.length,
+          scheduled: 0,
+          draft: 0,
+          archived: 0,
+          trashed: 0,
+        } satisfies Record<StudioArchiveLifecycle, number>,
+      };
+    }
+    const [managed, legacy, managedCounts] = await Promise.all([
+      readStudioArchivePage(db, { lifecycle, query, page, pageSize }),
+      getLegacyArchiveRows(db, lifecycle, query),
+      readStudioArchiveCounts(db),
+    ]);
+    const total = managed.total + legacy.length;
+    // Managed rows occupy [0, managed.total); legacy rows follow. Assemble the window across the
+    // boundary so the last managed page and the first legacy page are not short.
+    const start = (page - 1) * pageSize;
+    const end = start + pageSize;
+    const articles = [...managed.articles];
+    if (end > managed.total) {
+      const legacyStart = Math.max(0, start - managed.total);
+      const legacyEnd = end - managed.total;
+      articles.push(...legacy.slice(legacyStart, legacyEnd));
+    }
+    const counts = {
+      ...managedCounts,
+      all: managedCounts.all + legacy.length,
+      published: managedCounts.published + legacy.length,
+    };
+    return { articles, total, page, pageSize, counts };
+  });
+
+/**
+ * Every slug matching the current filter and search, for "select all in this filter".
+ *
+ * Slugs only, so this stays small. The bulk endpoint bounds how many rows one action may touch,
+ * so the result reports `truncated` when the filter holds more than the cap — the UI says so
+ * rather than silently acting on a subset.
+ */
+export const listEditorialArchiveSlugs = createServerFn({ method: "GET" })
+  .validator((input: unknown) => archivePageInput.parse(input ?? {}))
+  .handler(async ({ data }) => {
+    await requireAdmin();
+    const lifecycle: StudioArchiveLifecycle = isStudioArchiveLifecycle(data.lifecycle)
+      ? data.lifecycle
+      : "all";
+    const query = data.query ?? "";
+    const db = await getEditorialD1();
+    const legacy = await getLegacyArchiveRows(db, lifecycle, query);
+    if (!db) {
+      return {
+        slugs: legacy.map((article) => article.slug),
+        total: legacy.length,
+        truncated: false,
+      };
+    }
+    const managed = await listStudioArchiveSlugs(db, { lifecycle, query, limit: 2000 });
+    const slugs = [...managed.slugs, ...legacy.map((article) => article.slug)];
+    const total = managed.total + legacy.length;
+    return { slugs, total, truncated: total > slugs.length };
+  });
+
+/**
+ * The studio shell: homepage settings, taxonomy and the per-lifecycle totals. The article list is
+ * no longer part of this payload — it is fetched a page at a time by `getEditorialArchivePage`,
+ * which is what removed the old 2000-row ceiling.
  */
 export const getEditorialStudioState = createServerFn({ method: "GET" }).handler(async () => {
   await requireAdmin();
@@ -234,28 +369,21 @@ export const getEditorialStudioState = createServerFn({ method: "GET" }).handler
   const homepage = db
     ? await readEditorialHomepage(db)
     : { settings: DEFAULT_HOMEPAGE_SETTINGS, ads: DEFAULT_STUDIO_ADS };
-  const [savedArticles, categories] = db
+  const [categories, managedCounts, legacy] = db
     ? await Promise.all([
-        listStudioEditorialArticles(db, {
-          includeDrafts: true,
-          includeArchived: true,
-          includeDeleted: true,
-          // The archive is paginated in the UI, so it needs the whole set to page through.
-          // 2000 is the hard ceiling in listStudioEditorialArticles; beyond that the archive
-          // needs server-side paging rather than a bigger limit.
-          limit: 2000,
-        }),
         listEditorialCategories(db),
+        readStudioArchiveCounts(db),
+        getLegacyArchiveRows(db, "all", ""),
       ])
-    : [[], []];
-  const savedSlugs = new Set(savedArticles.map((article) => article.slug));
-  const importedArticles = (await getWordPressPosts())
-    .filter((post) => !savedSlugs.has(post.slug))
-    .map(toLegacyStudioArticle);
+    : [[], { all: 0, published: 0, scheduled: 0, draft: 0, archived: 0, trashed: 0 }, []];
   return {
     ...homepage,
-    articles: [...savedArticles, ...importedArticles],
     categories: mergeCategories(categories),
+    counts: {
+      ...managedCounts,
+      all: managedCounts.all + legacy.length,
+      published: managedCounts.published + legacy.length,
+    } satisfies Record<StudioArchiveLifecycle, number>,
   };
 });
 

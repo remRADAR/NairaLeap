@@ -140,6 +140,13 @@ export function NairaLeapGuideContainer({
     setAnswers(completedAnswers);
     setRundown(nextRundown);
     setError(null);
+    // If this request was already submitted once, the user is editing it. Rotate the
+    // idempotency key so the corrected answers are stored as a new submission instead
+    // of the server replaying the original row and silently discarding the edit.
+    if (requestId) {
+      idempotencyKey.current = crypto.randomUUID();
+      setRequestId(null);
+    }
     setStage("review");
   }
 
@@ -211,7 +218,10 @@ export function NairaLeapGuideContainer({
                     return;
                   }
                   if (stage === "questions") {
-                    if (service) onBack?.(service);
+                    // `onBack` is optional; without a fallback the arrow did nothing and
+                    // trapped the user inside the form.
+                    if (onBack && service) onBack(service);
+                    else if (service) onOpenChange(false);
                     else setStage("service");
                     return;
                   }
@@ -219,6 +229,9 @@ export function NairaLeapGuideContainer({
                     setStage("questions");
                     return;
                   }
+                  // Back from success returns to the review so a correction can be made.
+                  // `handleQuestionsComplete` rotates the idempotency key in that case,
+                  // so the corrected answers are stored rather than replayed.
                   setStage("review");
                 }}
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-glass-border bg-glass text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -349,7 +362,8 @@ export function NairaLeapGuideContainer({
                     initialAnswers={answers}
                     onComplete={handleQuestionsComplete}
                     onExit={() => {
-                      if (service) onBack?.(service);
+                      if (onBack && service) onBack(service);
+                      else if (service) onOpenChange(false);
                       else setStage("service");
                     }}
                   />
@@ -365,7 +379,11 @@ export function NairaLeapGuideContainer({
                   onSubmit={handleSubmit}
                   onSignIn={() => {
                     if (!selectedService) return;
-                    const saved = savePendingGuideDraft(selectedService.id as ServiceId, answers);
+                    const saved = savePendingGuideDraft(
+                      selectedService.id as ServiceId,
+                      answers,
+                      resolveServiceRole(onboardingRole ?? answers.onboardingRole),
+                    );
                     if (!saved) {
                       setError(
                         "Your browser blocked temporary draft storage. Keep this guide open while you sign in, then return to submit.",

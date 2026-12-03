@@ -2,4 +2,8 @@ export type { ServiceRequest, ServiceRequestSource, ServiceRequestStatus } from 
 
 export { submitServiceRequest } from "./submit";
 export { submitServiceRequestSchema } from "./submit";
-export { listAdminServiceRequests, updateAdminServiceRequest } from "./server";
+export {
+  exportAdminServiceRequests,
+  listAdminServiceRequests,
+  updateAdminServiceRequest,
+} from "./server";

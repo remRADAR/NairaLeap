@@ -13,8 +13,12 @@ import {
   Users,
 } from "lucide-react";
 import { AppLayout, BrandButton, Container, GlassCard } from "@/components";
-import { NairaLeapGuideContainer } from "@/components/ui/NairaLeapGuideContainer";
+import {
+  NairaLeapGuideContainer,
+  type OnboardingRole,
+} from "@/components/ui/NairaLeapGuideContainer";
 import { SERVICE_CATALOG, type ServiceDefinition } from "@/features/services/serviceCatalog";
+import { getServiceRoleProfile } from "@/features/services/serviceRoleCatalog";
 
 export const Route = createFileRoute("/insurance")({
   head: () => ({
@@ -119,6 +123,13 @@ const INSURANCE_OFFERINGS: InsuranceOffering[] = [
 
 function InsurancePage() {
   const [guideOpen, setGuideOpen] = useState(false);
+  const [onboardingRole, setOnboardingRole] = useState<OnboardingRole>("customer");
+  const roleProfile = INSURANCE_SERVICE ? getServiceRoleProfile(INSURANCE_SERVICE.id) : null;
+
+  const startOnboarding = (role: OnboardingRole) => {
+    setOnboardingRole(role);
+    setGuideOpen(true);
+  };
 
   return (
     <AppLayout>
@@ -142,8 +153,20 @@ function InsurancePage() {
               a structured request for review by an authorized insurance operator.
             </p>
             <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-              <BrandButton className="min-h-12 px-6 text-base" onClick={() => setGuideOpen(true)}>
-                Start insurance guide
+              <BrandButton
+                className="min-h-12 px-6 text-base"
+                data-testid="insurance-start-customer"
+                onClick={() => startOnboarding("customer")}
+              >
+                {roleProfile?.customer.label ?? "Start insurance guide"}
+              </BrandButton>
+              <BrandButton
+                variant="ghost"
+                className="min-h-12 px-6 text-base"
+                data-testid="insurance-start-seller"
+                onClick={() => startOnboarding("seller")}
+              >
+                {roleProfile?.seller.label ?? "I provide insurance services"}
               </BrandButton>
               <a
                 href="#insurance-services"
@@ -152,6 +175,10 @@ function InsurancePage() {
                 Explore cover types
               </a>
             </div>
+            <p className="mx-auto mt-4 max-w-2xl text-xs leading-relaxed text-muted-foreground">
+              Choose the option that describes you. Insurers, brokers and agents get the provider
+              question set; everyone else gets the cover-seeker set.
+            </p>
           </div>
         </Container>
       </section>
@@ -214,7 +241,11 @@ function InsurancePage() {
                   or premium is guaranteed before authorized provider review.
                 </p>
               </div>
-              <BrandButton variant="ghost" className="min-h-11" onClick={() => setGuideOpen(true)}>
+              <BrandButton
+                variant="ghost"
+                className="min-h-11"
+                onClick={() => startOnboarding("customer")}
+              >
                 Get started
               </BrandButton>
             </div>
@@ -224,8 +255,10 @@ function InsurancePage() {
 
       <NairaLeapGuideContainer
         service={INSURANCE_SERVICE}
+        onboardingRole={onboardingRole}
         open={guideOpen}
         onOpenChange={setGuideOpen}
+        onBack={() => setGuideOpen(false)}
       />
     </AppLayout>
   );

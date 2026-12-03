@@ -3,9 +3,16 @@ import { SERVICE_CATALOG, type ServiceId } from "@/features/services/serviceCata
 
 export const PENDING_GUIDE_STORAGE_KEY = "nairaleap.pending-guide";
 
+export type PendingGuideRole = "customer" | "seller";
+
 interface PendingGuideDraft {
   serviceId: ServiceId;
   answers: AnswersState;
+  role: PendingGuideRole;
+}
+
+function isPendingGuideRole(value: unknown): value is PendingGuideRole {
+  return value === "customer" || value === "seller";
 }
 
 function isServiceId(value: unknown): value is ServiceId {
@@ -20,26 +27,37 @@ function readPendingGuideDraft(): PendingGuideDraft | null {
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
-    const draft = parsed as { serviceId?: unknown; answers?: unknown };
+    const draft = parsed as { serviceId?: unknown; answers?: unknown; role?: unknown };
     if (!isServiceId(draft.serviceId) || !draft.answers || typeof draft.answers !== "object") {
       return null;
     }
     return {
       serviceId: draft.serviceId,
       answers: draft.answers as AnswersState,
+      // Drafts written before the role was persisted have no `role`; fall back to the
+      // role carried inside the answers, then to customer.
+      role: isPendingGuideRole(draft.role)
+        ? draft.role
+        : isPendingGuideRole((draft.answers as AnswersState).onboardingRole)
+          ? ((draft.answers as AnswersState).onboardingRole as PendingGuideRole)
+          : "customer",
     };
   } catch {
     return null;
   }
 }
 
-export function savePendingGuideDraft(serviceId: ServiceId, answers: AnswersState): boolean {
+export function savePendingGuideDraft(
+  serviceId: ServiceId,
+  answers: AnswersState,
+  role: PendingGuideRole = "customer",
+): boolean {
   if (typeof window === "undefined") return false;
 
   try {
     window.sessionStorage.setItem(
       PENDING_GUIDE_STORAGE_KEY,
-      JSON.stringify({ serviceId, answers }),
+      JSON.stringify({ serviceId, answers, role }),
     );
     return true;
   } catch {
@@ -49,6 +67,11 @@ export function savePendingGuideDraft(serviceId: ServiceId, answers: AnswersStat
 
 export function getPendingGuideServiceId(): ServiceId | null {
   return readPendingGuideDraft()?.serviceId ?? null;
+}
+
+/** The role the pending draft was started with, so sign-in does not reset it. */
+export function getPendingGuideRole(): PendingGuideRole | null {
+  return readPendingGuideDraft()?.role ?? null;
 }
 
 export function consumePendingGuideDraft(expectedServiceId?: ServiceId): PendingGuideDraft | null {
