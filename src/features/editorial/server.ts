@@ -240,7 +240,10 @@ export const getEditorialStudioState = createServerFn({ method: "GET" }).handler
           includeDrafts: true,
           includeArchived: true,
           includeDeleted: true,
-          limit: 1000,
+          // The archive is paginated in the UI, so it needs the whole set to page through.
+          // 2000 is the hard ceiling in listStudioEditorialArticles; beyond that the archive
+          // needs server-side paging rather than a bigger limit.
+          limit: 2000,
         }),
         listEditorialCategories(db),
       ])

@@ -64,4 +64,61 @@ describe("Admin studio article archive", () => {
     cy.get('select[aria-label="Filter articles by lifecycle"]').select("archived");
     cy.contains("button", "Restore from archive").should("not.exist");
   });
+
+  it("paginates the archive ten rows at a time", () => {
+    cy.get('select[aria-label="Filter articles by lifecycle"]').select("all");
+    cy.contains("span", /Showing \d+–\d+ of \d+/).should("be.visible");
+    // No page can ever render more than the page size.
+    cy.get('[data-cy="archive-row-checkbox"]').should("have.length.at.most", 10);
+    cy.contains("span", /Page \d+ of \d+/)
+      .invoke("text")
+      .then((label) => {
+        const pageCount = Number(label.match(/of (\d+)/)?.[1] ?? "1");
+        if (pageCount > 1) {
+          cy.contains("button", "Next").click();
+          cy.contains("span", /Page 2 of \d+/).should("be.visible");
+          cy.get('[data-cy="archive-row-checkbox"]').should("have.length.at.most", 10);
+          cy.contains("button", "Prev").click();
+          cy.contains("span", /Page 1 of \d+/).should("be.visible");
+        }
+      });
+  });
+
+  it("resets to page one when the lifecycle filter changes", () => {
+    cy.contains("span", /Page \d+ of \d+/)
+      .invoke("text")
+      .then((label) => {
+        const pageCount = Number(label.match(/of (\d+)/)?.[1] ?? "1");
+        if (pageCount > 1) {
+          cy.contains("button", "Last").click();
+          cy.contains("span", /Page \d+ of \d+/).should("be.visible");
+        }
+      });
+    cy.get('select[aria-label="Filter articles by lifecycle"]').select("draft");
+    cy.contains("span", /Page 1 of \d+|Showing/).should("be.visible");
+    cy.contains("span", /Page 1 of/).should("be.visible");
+  });
+
+  it("exposes a category picker for bulk retag", () => {
+    cy.get('input[aria-label="Select all articles in this filter"]').check();
+    cy.get('select[aria-label="Category to apply to selected articles"]')
+      .should("be.visible")
+      .find("option")
+      .should("have.length.at.least", 2);
+    cy.get('select[aria-label="Category to apply to selected articles"]').then(($select) => {
+      const value = $select.find("option").eq(1).val() as string;
+      cy.wrap($select).select(value);
+    });
+    cy.contains("button", "Apply category").should("not.be.disabled").click();
+    cy.contains(/article\(s\) moved to/).should("be.visible");
+  });
+
+  it("keeps Apply category disabled until a category is chosen", () => {
+    cy.get('input[aria-label="Select all articles in this filter"]').check();
+    cy.get('select[aria-label="Category to apply to selected articles"]').then(($select) => {
+      if (($select.val() as string) === "") {
+        cy.contains("button", "Apply category").should("be.disabled");
+      }
+    });
+  });
 });

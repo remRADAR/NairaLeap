@@ -1197,6 +1197,8 @@ function CategoryPicker({
   );
 }
 
+const ARCHIVE_PAGE_SIZE = 10;
+
 function ArticleStudio({
   articles,
   categories,
@@ -1212,6 +1214,8 @@ function ArticleStudio({
   const [lifecycleFilter, setLifecycleFilter] = useState<"all" | StudioArticleLifecycle>("all");
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkCategoryId, setBulkCategoryId] = useState<number | "">("");
+  const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
@@ -1248,6 +1252,30 @@ function ArticleStudio({
       }),
     [articles, query, lifecycleFilter],
   );
+  // The archive is paginated 10 at a time so the admin can page through the whole archive
+  // instead of scrolling a 500-row list. The page is clamped rather than trusted, because a
+  // bulk action or a filter change can shrink the result set under the current page.
+  const pageCount = Math.max(1, Math.ceil(filteredArticles.length / ARCHIVE_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pagedArticles = useMemo(
+    () =>
+      filteredArticles.slice(
+        (currentPage - 1) * ARCHIVE_PAGE_SIZE,
+        currentPage * ARCHIVE_PAGE_SIZE,
+      ),
+    [filteredArticles, currentPage],
+  );
+  const pageStart = filteredArticles.length === 0 ? 0 : (currentPage - 1) * ARCHIVE_PAGE_SIZE + 1;
+  const pageEnd = Math.min(currentPage * ARCHIVE_PAGE_SIZE, filteredArticles.length);
+  // A new filter or search always starts at page 1, otherwise the admin lands on an empty page.
+  useEffect(() => {
+    setPage(1);
+  }, [lifecycleFilter, query]);
+  // If a bulk action shrinks the archive under the current page, pull the stored page back in
+  // range so the next "Next"/"Prev" click moves from what the admin is actually looking at.
+  useEffect(() => {
+    setPage((current) => (current > pageCount ? pageCount : current));
+  }, [pageCount]);
   const lifecycleCounts = useMemo(() => {
     const counts: Record<"all" | StudioArticleLifecycle, number> = {
       all: articles.length,
@@ -1274,8 +1302,12 @@ function ArticleStudio({
         return current.filter((slug) => !filtered.includes(slug));
       return Array.from(new Set([...current, ...filtered]));
     });
-  const runBulk = async (action: EditorialBulkAction) => {
+  const runBulk = async (action: EditorialBulkAction, category?: StudioCategory) => {
     if (selectedSlugs.length === 0 || bulkBusy) return;
+    if (action === "retag" && !category) {
+      setMessage("Choose a category before applying a bulk category change.");
+      return;
+    }
     if (
       action === "delete" &&
       !window.confirm(
@@ -1285,11 +1317,23 @@ function ArticleStudio({
       return;
     setBulkBusy(true);
     try {
-      const result = await runEditorialBulkAction({ data: { action, slugs: selectedSlugs } });
+      const result = await runEditorialBulkAction({
+        data: {
+          action,
+          slugs: selectedSlugs,
+          ...(action === "retag" && category
+            ? { category: { id: category.id, name: category.name, path: category.path } }
+            : {}),
+        },
+      });
       setMessage(
-        `${result.updated.length} article(s) updated${
-          result.skipped.length ? `, ${result.skipped.length} skipped` : ""
-        }.`,
+        action === "retag" && category
+          ? `${result.updated.length} article(s) moved to “${category.name}”${
+              result.skipped.length ? `, ${result.skipped.length} skipped` : ""
+            }.`
+          : `${result.updated.length} article(s) updated${
+              result.skipped.length ? `, ${result.skipped.length} skipped` : ""
+            }.`,
       );
       setSelectedSlugs([]);
       onSaved();
@@ -1512,7 +1556,7 @@ function ArticleStudio({
               aria-label="Select all articles in this filter"
               className="h-4 w-4 accent-[#7a2ce2]"
             />
-            Select all ({filteredArticles.length})
+            Select all in filter ({filteredArticles.length})
           </label>
           <span className="text-[11px] text-[#858598]">{selectedSlugs.length} selected</span>
         </div>
@@ -1567,6 +1611,35 @@ function ArticleStudio({
             >
               Restore from trash
             </button>
+            <span className="ml-2 flex items-center gap-1.5 border-l border-[#d8c9f3] pl-2">
+              <select
+                value={bulkCategoryId}
+                onChange={(event) =>
+                  setBulkCategoryId(event.target.value ? Number(event.target.value) : "")
+                }
+                disabled={bulkBusy}
+                aria-label="Category to apply to selected articles"
+                className="max-w-[220px] rounded-lg border border-[#d8c9f3] bg-white px-2 py-1.5 text-[11px] font-bold text-[#5b5b70] disabled:opacity-50"
+              >
+                <option value="">Choose category…</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.path.join(" / ")}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={bulkBusy || bulkCategoryId === ""}
+                onClick={() => {
+                  const category = categories.find((item) => item.id === bulkCategoryId);
+                  if (category) void runBulk("retag", category);
+                }}
+                className="rounded-lg bg-[#2b4fa8] px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
+              >
+                Apply category
+              </button>
+            </span>
             <button
               type="button"
               disabled={bulkBusy}
@@ -1583,7 +1656,7 @@ function ArticleStudio({
               No articles match this archive filter.
             </p>
           ) : (
-            filteredArticles.map((article) => {
+            pagedArticles.map((article) => {
               const lifecycle = getStudioArticleLifecycle(article);
               const badge =
                 lifecycle === "published"
@@ -1605,6 +1678,7 @@ function ArticleStudio({
                     checked={selectedSlugs.includes(article.slug)}
                     onChange={() => toggleSlug(article.slug)}
                     aria-label={`Select ${article.title}`}
+                    data-cy="archive-row-checkbox"
                     className="h-4 w-4 shrink-0 accent-[#7a2ce2]"
                   />
                   <button
@@ -1634,6 +1708,50 @@ function ArticleStudio({
             })
           )}
         </div>
+        {filteredArticles.length > 0 ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#eeeaf6] pt-4">
+            <span className="text-[11px] text-[#858598]">
+              Showing {pageStart}–{pageEnd} of {filteredArticles.length}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPage(1)}
+                disabled={currentPage === 1}
+                className="rounded-lg border border-[#e2d9f0] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#5b5b70] disabled:opacity-40"
+              >
+                First
+              </button>
+              <button
+                type="button"
+                onClick={() => setPage(Math.max(1, currentPage - 1))}
+                disabled={currentPage === 1}
+                className="rounded-lg border border-[#e2d9f0] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#5b5b70] disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <span className="px-1 text-[11px] font-bold text-[#5b5b70]">
+                Page {currentPage} of {pageCount}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage(Math.min(pageCount, currentPage + 1))}
+                disabled={currentPage === pageCount}
+                className="rounded-lg border border-[#e2d9f0] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#5b5b70] disabled:opacity-40"
+              >
+                Next
+              </button>
+              <button
+                type="button"
+                onClick={() => setPage(pageCount)}
+                disabled={currentPage === pageCount}
+                className="rounded-lg border border-[#e2d9f0] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#5b5b70] disabled:opacity-40"
+              >
+                Last
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
       <form
         onSubmit={(event) => {
