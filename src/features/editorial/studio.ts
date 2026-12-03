@@ -14,7 +14,22 @@ export type StudioArticle = EditorialPost & {
   updatedAt: string;
   createdAt?: string;
   publishAt?: string;
+  /** Set when the article is hidden from the public feed but kept in the admin archive. */
+  archivedAt?: string;
+  /** Soft delete — the row is retained so bulk restore can bring it back. */
+  deletedAt?: string;
   source?: "studio" | "legacy";
+};
+
+/** Where an article currently sits in the studio lifecycle, derived from the row's timestamps. */
+export type StudioArticleLifecycle = "published" | "scheduled" | "draft" | "archived" | "trashed";
+
+export const getStudioArticleLifecycle = (article: StudioArticle): StudioArticleLifecycle => {
+  if (article.deletedAt) return "trashed";
+  if (article.archivedAt) return "archived";
+  if (article.status === "published") return "published";
+  if (article.status === "scheduled") return "scheduled";
+  return "draft";
 };
 
 export type StudioCategory = EditorialCategory & {

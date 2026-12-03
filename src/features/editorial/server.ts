@@ -4,14 +4,21 @@ import { EDITORIAL_POSTS, type EditorialPost } from "@/data/wordpressEditorial";
 import { EDITORIAL_CATEGORIES } from "@/data/wordpressCategories";
 import { withEditorialImageFallbacks } from "@/features/editorial/images";
 import {
+  bulkArchiveEditorialArticles,
+  bulkDeleteEditorialArticles,
+  bulkPublishEditorialArticles,
+  bulkRestoreArchivedEditorialArticles,
+  bulkRestoreDeletedEditorialArticles,
+  bulkRetagEditorialArticles,
+  bulkUnpublishEditorialArticles,
   deleteEditorialCategory,
   findEditorialArticleOverride,
   getEditorialD1,
   incrementEditorialView,
-  listEditorialArticles,
   listAllEditorialArticles,
   listEditorialCategories,
   listEditorialViewCounts,
+  listStudioEditorialArticles,
   mergeCategories,
   readEditorialHomepage,
   toEditorialSummary,
@@ -134,9 +141,10 @@ const toSortableDate = (label: string | undefined) => {
 const mergePublishedArticles = (base: EditorialPost[], saved: StudioArticle[]) => {
   const savedBySlug = new Map(saved.map((post) => [post.slug, post]));
   const remaining = base.filter((post) => !savedBySlug.has(post.slug));
-  return [...saved.filter((post) => post.status === "published"), ...remaining].sort(
-    (a, b) => toSortableDate(b.date) - toSortableDate(a.date),
-  );
+  return [
+    ...saved.filter((post) => post.status === "published" && !post.archivedAt && !post.deletedAt),
+    ...remaining,
+  ].sort((a, b) => toSortableDate(b.date) - toSortableDate(a.date));
 };
 
 const toLegacyStudioArticle = (post: EditorialPost): StudioArticle => ({
@@ -187,7 +195,8 @@ export const getEditorialPostBySlug = createServerFn({ method: "GET" })
     const db = await getEditorialD1();
     const override = db ? await findEditorialArticleOverride(db, data.slug) : null;
     if (override) {
-      if (override.status !== "published") return null;
+      // Archived stories stay readable by direct URL; trashed ones must 404.
+      if (override.status !== "published" || override.deletedAt) return null;
       return withEditorialImageFallbacks([override])[0] ?? null;
     }
     const base = await getWordPressPosts();
@@ -210,6 +219,15 @@ export const getEditorialHomepage = createServerFn({ method: "GET" }).handler(as
   return readEditorialHomepage(db);
 });
 
+/**
+ * The admin archive feed. It intentionally returns EVERY lifecycle state — draft, scheduled,
+ * published, archived and trashed — because the studio's archive list is where an admin finds and
+ * re-edits what they posted. The previous implementation filtered to draft/scheduled only, which
+ * is why an article disappeared from the admin portal the moment it was published.
+ *
+ * Imported WordPress stories are appended as read-only "legacy" rows so the archive is a complete
+ * picture of what the site publishes, and each one can be opened into a managed studio override.
+ */
 export const getEditorialStudioState = createServerFn({ method: "GET" }).handler(async () => {
   await requireAdmin();
   const db = await getEditorialD1();
@@ -217,13 +235,23 @@ export const getEditorialStudioState = createServerFn({ method: "GET" }).handler
     ? await readEditorialHomepage(db)
     : { settings: DEFAULT_HOMEPAGE_SETTINGS, ads: DEFAULT_STUDIO_ADS };
   const [savedArticles, categories] = db
-    ? await Promise.all([listAllEditorialArticles(db), listEditorialCategories(db)])
+    ? await Promise.all([
+        listStudioEditorialArticles(db, {
+          includeDrafts: true,
+          includeArchived: true,
+          includeDeleted: true,
+          limit: 1000,
+        }),
+        listEditorialCategories(db),
+      ])
     : [[], []];
+  const savedSlugs = new Set(savedArticles.map((article) => article.slug));
+  const importedArticles = (await getWordPressPosts())
+    .filter((post) => !savedSlugs.has(post.slug))
+    .map(toLegacyStudioArticle);
   return {
     ...homepage,
-    articles: savedArticles.filter(
-      (article) => article.status === "draft" || article.status === "scheduled",
-    ),
+    articles: [...savedArticles, ...importedArticles],
     categories: mergeCategories(categories),
   };
 });
@@ -303,8 +331,17 @@ export const saveEditorialArticle = createServerFn({ method: "POST" })
     }
     const db = await getEditorialD1();
     if (!db) throw new Error("Editorial persistence is not configured in this deployment.");
-    await upsertEditorialArticle(db, article);
-    return { article };
+    // Re-read the row so an edit keeps its original creation date and never silently resurrects
+    // an archived or trashed article. Publishing is the one action that clears the archive flag.
+    const existing = await findEditorialArticleOverride(db, slug);
+    const persisted: StudioArticle = {
+      ...article,
+      createdAt: existing?.createdAt || article.createdAt,
+      archivedAt: data.status === "published" ? undefined : existing?.archivedAt,
+      deletedAt: existing?.deletedAt,
+    };
+    await upsertEditorialArticle(db, persisted);
+    return { article: persisted };
   });
 export const publishEditorialArticle = saveEditorialArticle;
 
@@ -365,6 +402,66 @@ export const removeEditorialCategory = createServerFn({ method: "POST" })
     if (!db) throw new Error("Editorial persistence is not configured in this deployment.");
     await deleteEditorialCategory(db, data.id);
     return { ok: true };
+  });
+
+export type EditorialBulkAction =
+  "publish" | "unpublish" | "archive" | "unarchive" | "delete" | "restore" | "retag";
+
+const bulkActionInput = z.object({
+  action: z.enum(["publish", "unpublish", "archive", "unarchive", "delete", "restore", "retag"]),
+  slugs: z.array(z.string().trim().min(1).max(240)).min(1).max(200),
+  category: studioCategoryInput.pick({ id: true, name: true, path: true }).optional(),
+});
+
+/**
+ * One endpoint for every archive bulk action so the UI cannot drift from the persistence rules.
+ * Each slug is updated independently and every result is reported back, so a partly-failed bulk
+ * run shows exactly which rows were skipped instead of claiming success for all of them.
+ */
+export const runEditorialBulkAction = createServerFn({ method: "POST" })
+  .validator((input: unknown) => bulkActionInput.parse(input))
+  .handler(async ({ data }) => {
+    await requireAdmin();
+    const db = await getEditorialD1();
+    if (!db) throw new Error("Editorial persistence is not configured in this deployment.");
+    const slugs = Array.from(new Set(data.slugs));
+    switch (data.action) {
+      case "publish":
+        return { action: data.action, ...(await bulkPublishEditorialArticles(db, slugs)) };
+      case "unpublish":
+        return { action: data.action, ...(await bulkUnpublishEditorialArticles(db, slugs)) };
+      case "archive":
+        return { action: data.action, ...(await bulkArchiveEditorialArticles(db, slugs)) };
+      case "unarchive":
+        return {
+          action: data.action,
+          ...(await bulkRestoreArchivedEditorialArticles(db, slugs)),
+        };
+      case "delete":
+        return { action: data.action, ...(await bulkDeleteEditorialArticles(db, slugs)) };
+      case "restore":
+        return {
+          action: data.action,
+          ...(await bulkRestoreDeletedEditorialArticles(db, slugs)),
+        };
+      case "retag": {
+        if (!data.category) {
+          throw new Error("Choose a category before running a bulk category change.");
+        }
+        const category = {
+          id: data.category.id,
+          name: data.category.name,
+          path: data.category.path,
+        };
+        return {
+          action: data.action,
+          category: category.name,
+          ...(await bulkRetagEditorialArticles(db, slugs, category)),
+        };
+      }
+      default:
+        throw new Error("Unsupported bulk action.");
+    }
   });
 
 export { EDITORIAL_CATEGORIES };

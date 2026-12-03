@@ -48,6 +48,8 @@ import {
   saveHomepageSettings,
   DEFAULT_STUDIO_ADS,
   STUDIO_CHANGE_EVENT,
+  getStudioArticleLifecycle,
+  type StudioArticleLifecycle,
   type HomepageSettings,
   type StudioAd,
   type StudioArticle,
@@ -55,6 +57,8 @@ import {
 } from "@/features/editorial/studio";
 import {
   getEditorialStudioState,
+  runEditorialBulkAction,
+  type EditorialBulkAction,
   saveEditorialArticle,
   removeEditorialCategory,
   saveEditorialCategory,
@@ -76,13 +80,7 @@ export const Route = createFileRoute("/admin")({
 
 type Workspace = "website" | "portal";
 type AdminView =
-  | "overview"
-  | "homepage"
-  | "articles"
-  | "categories"
-  | "services"
-  | "requests"
-  | "plugins";
+  "overview" | "homepage" | "articles" | "categories" | "services" | "requests" | "plugins";
 
 function AdminStudioPage() {
   const { signOut } = useAuth();
@@ -706,7 +704,13 @@ function Overview({
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-3">
-        <Metric label="Published in this browser" value={articles.length} icon={BookOpen} />
+        <Metric
+          label="Published articles"
+          value={
+            articles.filter((article) => getStudioArticleLifecycle(article) === "published").length
+          }
+          icon={BookOpen}
+        />
         <Metric label="Available categories" value={categories.length} icon={FolderTree} />
         <Metric
           label="Active workspace"
@@ -1205,7 +1209,9 @@ function ArticleStudio({
   const roots = useMemo(() => categories.filter((category) => category.parent === 0), [categories]);
   const [tagOptions, setTagOptions] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [statusFilter, setStatusFilter] = useState<"all" | StudioArticle["status"]>("all");
+  const [lifecycleFilter, setLifecycleFilter] = useState<"all" | StudioArticleLifecycle>("all");
+  const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
@@ -1224,11 +1230,14 @@ function ArticleStudio({
     .map((id) => categories.find((category) => category.id === id))
     .filter((category): category is StudioCategory => Boolean(category));
   const selectedCategory = selectedCategories[0] ?? roots[0];
+  // The archive is the single place an admin finds anything they posted, so it lists every
+  // lifecycle state. The old version dropped anything that was not draft/scheduled, which is
+  // exactly why a published article vanished from the portal.
   const filteredArticles = useMemo(
     () =>
       articles.filter((article) => {
-        if (article.status !== "draft" && article.status !== "scheduled") return false;
-        const matchesStatus = statusFilter === "all" || article.status === statusFilter;
+        const lifecycle = getStudioArticleLifecycle(article);
+        const matchesStatus = lifecycleFilter === "all" || lifecycle === lifecycleFilter;
         const needle = query.trim().toLowerCase();
         const matchesQuery =
           !needle ||
@@ -1237,8 +1246,59 @@ function ArticleStudio({
           );
         return matchesStatus && matchesQuery;
       }),
-    [articles, query, statusFilter],
+    [articles, query, lifecycleFilter],
   );
+  const lifecycleCounts = useMemo(() => {
+    const counts: Record<"all" | StudioArticleLifecycle, number> = {
+      all: articles.length,
+      published: 0,
+      scheduled: 0,
+      draft: 0,
+      archived: 0,
+      trashed: 0,
+    };
+    for (const article of articles) counts[getStudioArticleLifecycle(article)] += 1;
+    return counts;
+  }, [articles]);
+  const allFilteredSelected =
+    filteredArticles.length > 0 &&
+    filteredArticles.every((article) => selectedSlugs.includes(article.slug));
+  const toggleSlug = (slug: string) =>
+    setSelectedSlugs((current) =>
+      current.includes(slug) ? current.filter((item) => item !== slug) : [...current, slug],
+    );
+  const toggleAllFiltered = () =>
+    setSelectedSlugs((current) => {
+      const filtered = filteredArticles.map((article) => article.slug);
+      if (filtered.every((slug) => current.includes(slug)))
+        return current.filter((slug) => !filtered.includes(slug));
+      return Array.from(new Set([...current, ...filtered]));
+    });
+  const runBulk = async (action: EditorialBulkAction) => {
+    if (selectedSlugs.length === 0 || bulkBusy) return;
+    if (
+      action === "delete" &&
+      !window.confirm(
+        `Move ${selectedSlugs.length} article(s) to trash? You can restore them later.`,
+      )
+    )
+      return;
+    setBulkBusy(true);
+    try {
+      const result = await runEditorialBulkAction({ data: { action, slugs: selectedSlugs } });
+      setMessage(
+        `${result.updated.length} article(s) updated${
+          result.skipped.length ? `, ${result.skipped.length} skipped` : ""
+        }.`,
+      );
+      setSelectedSlugs([]);
+      onSaved();
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : "Bulk action failed.");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
   useEffect(() => {
     let active = true;
     void import("@/data/wordpressEditorial").then(({ EDITORIAL_POSTS }) => {
@@ -1428,43 +1488,150 @@ function ArticleStudio({
             />
           </label>
           <select
-            value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
+            value={lifecycleFilter}
+            onChange={(event) =>
+              setLifecycleFilter(event.target.value as "all" | StudioArticleLifecycle)
+            }
             className="studio-input"
-            aria-label="Filter articles by status"
+            aria-label="Filter articles by lifecycle"
           >
-            <option value="all">All statuses</option>
-            <option value="draft">Drafts</option>
-            <option value="scheduled">Scheduled</option>
+            <option value="all">All ({lifecycleCounts.all})</option>
+            <option value="published">Published ({lifecycleCounts.published})</option>
+            <option value="scheduled">Scheduled ({lifecycleCounts.scheduled})</option>
+            <option value="draft">Drafts ({lifecycleCounts.draft})</option>
+            <option value="archived">Archived ({lifecycleCounts.archived})</option>
+            <option value="trashed">Trash ({lifecycleCounts.trashed})</option>
           </select>
         </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-[#eeeaf6] bg-[#fbfaff] px-3 py-2">
+          <label className="flex items-center gap-2 text-[11px] font-bold text-[#5b5b70]">
+            <input
+              type="checkbox"
+              checked={allFilteredSelected}
+              onChange={toggleAllFiltered}
+              aria-label="Select all articles in this filter"
+              className="h-4 w-4 accent-[#7a2ce2]"
+            />
+            Select all ({filteredArticles.length})
+          </label>
+          <span className="text-[11px] text-[#858598]">{selectedSlugs.length} selected</span>
+        </div>
+        {selectedSlugs.length > 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-[#d8c9f3] bg-[#faf7ff] px-3 py-2">
+            <span className="text-[11px] font-bold text-[#6f23dd]">Bulk actions</span>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulk("publish")}
+              className="rounded-lg bg-[#21804c] px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
+            >
+              Publish
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulk("unpublish")}
+              className="rounded-lg bg-[#6f23dd] px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
+            >
+              Move to draft
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulk("archive")}
+              className="rounded-lg bg-[#9a6811] px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
+            >
+              Archive
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulk("unarchive")}
+              className="rounded-lg border border-[#d8c9f3] bg-white px-3 py-1.5 text-[11px] font-bold text-[#6f23dd] disabled:opacity-50"
+            >
+              Restore from archive
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulk("delete")}
+              className="rounded-lg bg-[#b42318] px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
+            >
+              Delete
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulk("restore")}
+              className="rounded-lg border border-[#d8c9f3] bg-white px-3 py-1.5 text-[11px] font-bold text-[#6f23dd] disabled:opacity-50"
+            >
+              Restore from trash
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => setSelectedSlugs([])}
+              className="ml-auto text-[11px] font-bold text-[#858598] underline"
+            >
+              Clear
+            </button>
+          </div>
+        ) : null}
         <div className="mt-4 grid gap-2">
           {filteredArticles.length === 0 ? (
             <p className="rounded-xl border border-dashed border-[#ddd3ea] px-4 py-6 text-center text-sm text-[#77778a]">
               No articles match this archive filter.
             </p>
           ) : (
-            filteredArticles.map((article) => (
-              <button
-                key={`${article.source ?? "studio"}-${article.id}-${article.slug}`}
-                type="button"
-                onClick={() => setSelectedId(article.id)}
-                className={`flex items-center justify-between gap-3 rounded-xl border p-3 text-left transition ${selectedId === article.id ? "border-[#a879e9] bg-[#faf7ff]" : "border-[#eeeaf6] hover:border-[#d8c9f3]"}`}
-              >
-                <span className="min-w-0">
-                  <strong className="block truncate text-sm text-[#262638]">{article.title}</strong>
-                  <span className="mt-1 block truncate text-[11px] text-[#858598]">
-                    {article.category} ·{" "}
-                    {article.source === "legacy" ? "Imported legacy" : article.author}
-                  </span>
-                </span>
-                <span
-                  className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold ${article.status === "published" ? "bg-[#eaf8f0] text-[#21804c]" : article.status === "scheduled" ? "bg-[#fff5dc] text-[#9a6811]" : "bg-[#f1edff] text-[#6f23dd]"}`}
+            filteredArticles.map((article) => {
+              const lifecycle = getStudioArticleLifecycle(article);
+              const badge =
+                lifecycle === "published"
+                  ? "bg-[#eaf8f0] text-[#21804c]"
+                  : lifecycle === "scheduled"
+                    ? "bg-[#fff5dc] text-[#9a6811]"
+                    : lifecycle === "archived"
+                      ? "bg-[#f2f2f5] text-[#5b5b70]"
+                      : lifecycle === "trashed"
+                        ? "bg-[#fdecea] text-[#b42318]"
+                        : "bg-[#f1edff] text-[#6f23dd]";
+              return (
+                <div
+                  key={`${article.source ?? "studio"}-${article.id}-${article.slug}`}
+                  className={`flex items-center gap-3 rounded-xl border p-3 transition ${selectedId === article.id ? "border-[#a879e9] bg-[#faf7ff]" : "border-[#eeeaf6] hover:border-[#d8c9f3]"}`}
                 >
-                  {article.status}
-                </span>
-              </button>
-            ))
+                  <input
+                    type="checkbox"
+                    checked={selectedSlugs.includes(article.slug)}
+                    onChange={() => toggleSlug(article.slug)}
+                    aria-label={`Select ${article.title}`}
+                    className="h-4 w-4 shrink-0 accent-[#7a2ce2]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(article.id)}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+                  >
+                    <span className="min-w-0">
+                      <strong className="block truncate text-sm text-[#262638]">
+                        {article.title}
+                      </strong>
+                      <span className="mt-1 block truncate text-[11px] text-[#858598]">
+                        {article.category} ·{" "}
+                        {article.source === "legacy"
+                          ? "Imported (WordPress)"
+                          : `Admin · ${article.author}`}
+                      </span>
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold ${badge}`}
+                    >
+                      {lifecycle}
+                    </span>
+                  </button>
+                </div>
+              );
+            })
           )}
         </div>
       </div>
