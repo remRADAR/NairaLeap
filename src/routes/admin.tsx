@@ -1570,6 +1570,18 @@ function ArticleStudio({
     }
     const nextPublishAt =
       nextStatus === "scheduled" ? new Date(publishAt).toISOString() : undefined;
+    // The textarea holds plain text derived from the stored HTML, so a save that re-wrapped it
+    // would flatten headings, lists and links. Send the original HTML back when the body is
+    // untouched, and only re-wrap the text when the admin actually edited it.
+    const loaded = editingArticle;
+    const loadedText = loaded
+      ? loaded.content
+          .replace(/<br\s*\/?>(\n)?/gi, "\n")
+          .replace(/<\/p>\s*<p>/gi, "\n")
+          .replace(/<[^>]+>/g, "")
+          .trim()
+      : "";
+    const bodyUnchanged = Boolean(loaded) && content.trim() === loadedText;
     const localArticle = createStudioArticle({
       id: selectedId ?? undefined,
       slug: slug || undefined,
@@ -1596,6 +1608,10 @@ function ArticleStudio({
           categories: selectedCategories,
           excerpt: excerpt || content.slice(0, 180),
           content,
+          // Only sent when the body was not edited, so an untouched article keeps its HTML.
+          originalContent: bodyUnchanged ? loaded?.content : undefined,
+          // Keep the article's own publish date; a new article omits it and gets today.
+          date: loaded?.date,
           tags,
           image: image || undefined,
           author,

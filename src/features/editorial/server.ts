@@ -404,9 +404,19 @@ const articleInput = z.object({
   title: z.string().trim().min(1).max(240),
   category: studioCategoryInput,
   categories: z.array(studioCategoryInput).min(1).max(50).optional(),
-  excerpt: z.string().max(600),
+  // Imported WordPress excerpts run up to ~5,000 characters and tags up to 200. The old
+  // 600/100 ceilings rejected 22 legacy articles outright when an admin opened one and saved.
+  excerpt: z.string().max(5_000),
   content: z.string().min(1).max(500_000),
-  tags: z.array(z.string().max(100)).max(50),
+  /**
+   * The article's stored HTML, sent only when the admin did not change the body. The editor
+   * textarea holds derived plain text, so re-wrapping that text would flatten headings, lists
+   * and links on every save. Passing the original back keeps an untouched body byte for byte.
+   */
+  originalContent: z.string().max(500_000).optional(),
+  /** The article's existing publish date, so editing does not rewrite it to today. */
+  date: z.string().trim().max(120).optional(),
+  tags: z.array(z.string().max(240)).max(50),
   image: z.string().max(1_500_000).optional(),
   author: z.string().trim().max(120),
 });
@@ -429,11 +439,15 @@ export const saveEditorialArticle = createServerFn({ method: "POST" })
       id: data.id ?? now.getTime(),
       slug,
       title: data.title,
-      date: new Intl.DateTimeFormat("en-US", {
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-      }).format(now),
+      // Keep the article's own publish date when editing. Only a new article gets today's date,
+      // otherwise every edit would silently rewrite when the story was published.
+      date:
+        data.date ||
+        new Intl.DateTimeFormat("en-US", {
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+        }).format(now),
       category: primaryCategory.name,
       categoryId: primaryCategory.id,
       categoryPath: primaryCategory.path,
@@ -441,7 +455,9 @@ export const saveEditorialArticle = createServerFn({ method: "POST" })
       categoryPaths: categories.map((category) => category.path),
       tags: Array.from(new Set(data.tags.filter(Boolean))),
       excerpt: data.excerpt.trim() || data.content.slice(0, 180),
-      content: `<p>${data.content.trim().replace(/\n+/g, "</p><p>")}</p>`,
+      // An unchanged body is passed back as its original HTML, so headings, lists and links
+      // survive an edit. A body the admin actually rewrote is re-wrapped from its plain text.
+      content: data.originalContent ?? `<p>${data.content.trim().replace(/\n+/g, "</p><p>")}</p>`,
       sourceUrl: `/articles/${slug}`,
       image: data.image?.trim() || undefined,
       status: data.status,
