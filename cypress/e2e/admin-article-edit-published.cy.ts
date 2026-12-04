@@ -2,8 +2,10 @@
 // archive with its real content, accept an edit to its title and body, save, and stay
 // published — never silently left archived.
 //
-// These specs need a signed-in admin session; they are skipped when the deployment has no
-// configured admin credentials so the suite stays green in CI without secrets.
+// These specs need a signed-in admin session. Locally, with no credentials configured, they
+// skip so a developer without an admin account can still run the rest of the suite. In CI the
+// credentials are supplied as repository secrets, so a missing value there is a hard failure
+// rather than a green skip — a silent skip would report a passing suite that never ran.
 //
 // The specs never touch real editorial content. Each one publishes its own throwaway article
 // through the editor, edits that, and trashes it again, so running the suite against a
@@ -17,6 +19,7 @@ export {};
 const adminEmail = Cypress.env("ADMIN_EMAIL") as string | undefined;
 const adminPassword = Cypress.env("ADMIN_PASSWORD") as string | undefined;
 const hasAdmin = Boolean(adminEmail && adminPassword);
+const isCI = Boolean(Cypress.env("CI"));
 
 // Unique per run so a leftover from an aborted run can never be mistaken for this run's fixture.
 const RUN_ID = `CYPRESS-PUBLISH-${Date.now()}`;
@@ -85,6 +88,17 @@ const createPublished = (title: string, bodyText: string) => {
 };
 
 describe("Admin studio edit of a previously published article", () => {
+  before(function () {
+    // Fail loudly in CI: the credentials come from repository secrets, so their absence is a
+    // configuration error, not a reason to report a green suite that asserted nothing.
+    if (!hasAdmin && isCI) {
+      throw new Error(
+        "Admin credentials are missing in CI. Set the CYPRESS_ADMIN_EMAIL and " +
+          "CYPRESS_ADMIN_PASSWORD repository secrets; this suite must not skip in CI.",
+      );
+    }
+  });
+
   beforeEach(function () {
     if (!hasAdmin) this.skip();
     signIn();

@@ -16,4 +16,9 @@ export default defineConfig({
     viewportWidth: 1280,
     viewportHeight: 900,
   },
+  // Exposed to the specs so they can tell a CI run (where the admin credentials are supplied
+  // as repository secrets and must be present) from a local run (where they may be absent).
+  env: {
+    CI: Boolean(process.env.CI),
+  },
 });

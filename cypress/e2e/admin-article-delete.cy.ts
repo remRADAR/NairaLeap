@@ -1,8 +1,10 @@
 // Delete contract for the admin studio: bulk delete from the archive bar, and the
 // single-article "Move to trash" button in the editor footer.
 //
-// These specs need a signed-in admin session; they are skipped when the deployment has no
-// configured admin credentials so the suite stays green in CI without secrets.
+// These specs need a signed-in admin session. Locally, with no credentials configured, they
+// skip so a developer without an admin account can still run the rest of the suite. In CI the
+// credentials are supplied as repository secrets, so a missing value there is a hard failure
+// rather than a green skip — a silent skip would report a passing suite that never ran.
 //
 // The specs never touch real editorial content. Each one creates its own throwaway drafts
 // through the editor, acts on those, and trashes them again, so running the suite against a
@@ -14,6 +16,7 @@ export {};
 const adminEmail = Cypress.env("ADMIN_EMAIL") as string | undefined;
 const adminPassword = Cypress.env("ADMIN_PASSWORD") as string | undefined;
 const hasAdmin = Boolean(adminEmail && adminPassword);
+const isCI = Boolean(Cypress.env("CI"));
 
 // Unique per run so a leftover from an aborted run can never be mistaken for this run's fixture.
 const RUN_ID = `CYPRESS-DELETE-${Date.now()}`;
@@ -78,6 +81,17 @@ const openRow = (title: string) => {
 };
 
 describe("Admin studio article delete", () => {
+  before(function () {
+    // Fail loudly in CI: the credentials come from repository secrets, so their absence is a
+    // configuration error, not a reason to report a green suite that asserted nothing.
+    if (!hasAdmin && isCI) {
+      throw new Error(
+        "Admin credentials are missing in CI. Set the CYPRESS_ADMIN_EMAIL and " +
+          "CYPRESS_ADMIN_PASSWORD repository secrets; this suite must not skip in CI.",
+      );
+    }
+  });
+
   beforeEach(function () {
     if (!hasAdmin) this.skip();
     signIn();
