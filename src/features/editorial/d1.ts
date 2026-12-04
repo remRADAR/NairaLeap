@@ -358,12 +358,23 @@ export const listExistingEditorialSlugs = async (
 ): Promise<Set<string>> => {
   const unique = Array.from(new Set(slugs.filter(Boolean)));
   if (unique.length === 0) return new Set();
-  const placeholders = unique.map((_, index) => `?${index + 1}`).join(", ");
-  const result = await db
-    .prepare(`select slug from editorial_articles where slug in (${placeholders})`)
-    .bind(...unique)
-    .all<{ slug: string }>();
-  return new Set(result.results.map((row) => row.slug));
+  // D1 caps a statement at 100 bound parameters, and the WordPress feed routinely holds more
+  // posts than that. Binding one placeholder per slug in a single `in (...)` blew the limit and
+  // failed the whole archive query with "variable number must be between ?1 and ?100", which is
+  // what made the admin archive fall back to the local preview and every save report an error.
+  // Chunk the lookup so each statement stays well inside the cap.
+  const CHUNK = 90;
+  const found = new Set<string>();
+  for (let start = 0; start < unique.length; start += CHUNK) {
+    const chunk = unique.slice(start, start + CHUNK);
+    const placeholders = chunk.map((_, index) => `?${index + 1}`).join(", ");
+    const result = await db
+      .prepare(`select slug from editorial_articles where slug in (${placeholders})`)
+      .bind(...chunk)
+      .all<{ slug: string }>();
+    for (const row of result.results) found.add(row.slug);
+  }
+  return found;
 };
 
 // Published rows still include archived articles so `findEditorialArticleOverride` behaviour is

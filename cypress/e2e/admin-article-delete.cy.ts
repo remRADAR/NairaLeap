@@ -32,7 +32,7 @@ const signIn = () => {
 };
 
 const openArticles = () => {
-  cy.contains("button", "Articles").click();
+  cy.contains("aside button", "Articles").click();
   cy.contains("h2", "Article archive").should("be.visible");
 };
 

@@ -17,7 +17,7 @@ describe("Admin studio article archive", () => {
   beforeEach(function () {
     if (!hasAdmin) this.skip();
     signIn();
-    cy.contains("button", "Articles").click();
+    cy.contains("aside button", "Articles").click();
   });
 
   it("lists every lifecycle state, including published admin posts and drafts", () => {
