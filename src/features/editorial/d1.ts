@@ -206,7 +206,12 @@ export const listStudioEditorialArticles = async (
  * bucket, which is what makes the per-bucket counts add up to the "all" count.
  */
 export type StudioArchiveLifecycle =
-  "all" | "published" | "scheduled" | "draft" | "archived" | "trashed";
+  | "all"
+  | "published"
+  | "scheduled"
+  | "draft"
+  | "archived"
+  | "trashed";
 
 export type StudioArchiveCounts = Record<StudioArchiveLifecycle, number>;
 

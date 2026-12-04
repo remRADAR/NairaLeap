@@ -118,7 +118,11 @@ export async function listAllD1ServiceRequests(db: D1Database): Promise<D1Servic
 }
 
 export type ServiceRequestQueueSort =
-  "newest" | "oldest" | "customer-asc" | "customer-desc" | "status";
+  | "newest"
+  | "oldest"
+  | "customer-asc"
+  | "customer-desc"
+  | "status";
 
 export interface ServiceRequestQueueFilters {
   status?: string;

@@ -578,7 +578,13 @@ export const removeEditorialCategory = createServerFn({ method: "POST" })
   });
 
 export type EditorialBulkAction =
-  "publish" | "unpublish" | "archive" | "unarchive" | "delete" | "restore" | "retag";
+  | "publish"
+  | "unpublish"
+  | "archive"
+  | "unarchive"
+  | "delete"
+  | "restore"
+  | "retag";
 
 const bulkActionInput = z.object({
   action: z.enum(["publish", "unpublish", "archive", "unarchive", "delete", "restore", "retag"]),
