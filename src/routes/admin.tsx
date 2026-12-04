@@ -1526,6 +1526,32 @@ function ArticleStudio({
     setPublishAt("");
     setMessage("New article ready. It will remain a draft until you choose an action.");
   };
+  const deleteArticle = async () => {
+    if (!editingArticle) return;
+    if (
+      !window.confirm(
+        `Move \u201c${editingArticle.title}\u201d to trash? You can restore it from the archive.`,
+      )
+    )
+      return;
+    setBulkBusy(true);
+    try {
+      const result = await runEditorialBulkAction({
+        data: { action: "delete", slugs: [editingArticle.slug] },
+      });
+      setMessage(
+        result.updated.length > 0
+          ? `Moved \u201c${editingArticle.title}\u201d to trash. Restore it from the Trash filter.`
+          : `Could not move \u201c${editingArticle.title}\u201d to trash.`,
+      );
+      resetEditor();
+      onSaved();
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : "Could not move the article to trash.");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
   const toggleTag = (tag: string) =>
     setSelectedTags((current) =>
       current.includes(tag) ? current.filter((item) => item !== tag) : [...current, tag],
@@ -2098,6 +2124,16 @@ function ArticleStudio({
           >
             <CheckCircle2 className="h-4 w-4" /> Publish now
           </button>
+          {editingArticle ? (
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void deleteArticle()}
+              className="ml-auto inline-flex items-center gap-2 rounded-xl border border-[#f3d6d2] bg-[#fdf6f5] px-4 py-3 text-xs font-bold text-[#b42318] disabled:opacity-50"
+            >
+              <Trash2 className="h-4 w-4" /> Move to trash
+            </button>
+          ) : null}
         </div>
       </form>
     </section>

@@ -210,6 +210,32 @@ export const getEditorialPostBySlug = createServerFn({ method: "GET" })
     return post ? (withEditorialImageFallbacks([post])[0] ?? null) : null;
   });
 
+/**
+ * Bulk actions only update rows that already exist in `editorial_articles`, so an imported
+ * WordPress story the admin never opened is silently "skipped". For delete and archive that is
+ * wrong: those are the only way to take an imported story down. Materialise a row for each chosen
+ * imported slug that has no managed row yet, then let the normal bulk SQL act on it.
+ *
+ * The archive merges imported stories in as `source: "legacy"`, so the row is written as the same
+ * article it showed; `upsertEditorialArticle` keeps the existing lifecycle flags on conflict.
+ */
+const materializeImportedSlugs = async (db: D1Database, slugs: string[]): Promise<string[]> => {
+  const existing = await listExistingEditorialSlugs(db, slugs);
+  const missing = slugs.filter((slug) => !existing.has(slug));
+  if (missing.length === 0) return slugs;
+  const posts = await getWordPressPosts();
+  for (const slug of missing) {
+    const post = posts.find((item) => item.slug === slug);
+    if (!post) continue;
+    try {
+      await upsertEditorialArticle(db, toLegacyStudioArticle(post));
+    } catch {
+      // Leave the slug untouched; the bulk SQL will report it as skipped instead of failing.
+    }
+  }
+  return slugs;
+};
+
 const requireAdmin = async () => {
   const supabase = getSupabaseServerClient();
   const { data, error } = await supabase.auth.getUser();
@@ -572,6 +598,11 @@ export const runEditorialBulkAction = createServerFn({ method: "POST" })
     const db = await getEditorialD1();
     if (!db) throw new Error("Editorial persistence is not configured in this deployment.");
     const slugs = Array.from(new Set(data.slugs));
+    // Delete, archive and retag must reach imported stories, which have no managed row until
+    // something saves them. Publishing/drafting a read-only import is still a no-op.
+    if (data.action === "delete" || data.action === "archive" || data.action === "retag") {
+      await materializeImportedSlugs(db, slugs);
+    }
     switch (data.action) {
       case "publish":
         return { action: data.action, ...(await bulkPublishEditorialArticles(db, slugs)) };
