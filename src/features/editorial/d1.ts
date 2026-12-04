@@ -443,7 +443,14 @@ export const upsertEditorialArticle = async (db: D1Database, article: StudioArti
          source_url = excluded.source_url, image = excluded.image, author = excluded.author,
          status = excluded.status, publish_at = excluded.publish_at,
          updated_at = excluded.updated_at,
-         archived_at = coalesce(excluded.archived_at, editorial_articles.archived_at),
+         -- Publishing is the one action that clears the archive flag, so an admin can bring an
+         -- archived story back by publishing it. A plain coalesce could never clear the column
+         -- (null always fell back to the stored value), which left archived articles archived
+         -- no matter how many times they were published. Trash is still never cleared here.
+         archived_at = case
+           when excluded.status = 'published' then null
+           else coalesce(excluded.archived_at, editorial_articles.archived_at)
+         end,
          deleted_at = coalesce(excluded.deleted_at, editorial_articles.deleted_at)`,
     )
     .bind(
