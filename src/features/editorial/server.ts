@@ -169,15 +169,41 @@ export const getEditorialPosts = createServerFn({ method: "GET" }).handler(async
   return withEditorialImageFallbacks(mergePublishedArticles(base, saved).map(toEditorialSummary));
 });
 
-// View counts are additive analytics: if the views migration has not been applied yet the
-// homepage still renders, it just falls back to zero counts instead of failing the request.
-export const getEditorialViewCounts = createServerFn({ method: "GET" }).handler(async () => {
+/**
+ * Reader statistics for the admin dashboard.
+ *
+ * These used to be rendered on the public homepage as a per-article eye count. They are
+ * admin-only now: the dashboard shows the total and the most-read articles so the editor can
+ * see which stories are being read. The data is per-article view counts only — there is no
+ * referrer, country or session data stored, so "where visitors come from" cannot be derived
+ * from it.
+ *
+ * Additive analytics: if the views migration has not been applied yet the dashboard still
+ * renders, it just reports zero instead of failing the request.
+ */
+export const getAdminReaderStats = createServerFn({ method: "GET" }).handler(async () => {
+  await requireAdmin();
   const db = await getEditorialD1();
-  if (!db) return {} as Record<string, number>;
+  if (!db)
+    return { total: 0, articles: [] as Array<{ slug: string; title: string; views: number }> };
   try {
-    return await listEditorialViewCounts(db);
+    const counts = await listEditorialViewCounts(db);
+    const entries = Object.entries(counts);
+    const total = entries.reduce((sum, [, views]) => sum + views, 0);
+    // Titles come from the same merged set the archive uses, so an imported story and a studio
+    // article are both labelled correctly. A slug with no matching article still counts toward
+    // the total but is not listed.
+    const [posts, saved] = await Promise.all([getWordPressPosts(), listAllEditorialArticles(db)]);
+    const titles = new Map<string, string>();
+    for (const post of posts) titles.set(post.slug, post.title);
+    for (const article of saved) titles.set(article.slug, article.title);
+    const articles = entries
+      .map(([slug, views]) => ({ slug, title: titles.get(slug) ?? slug, views }))
+      .sort((a, b) => b.views - a.views)
+      .slice(0, 10);
+    return { total, articles };
   } catch {
-    return {} as Record<string, number>;
+    return { total: 0, articles: [] as Array<{ slug: string; title: string; views: number }> };
   }
 });
 
@@ -578,13 +604,7 @@ export const removeEditorialCategory = createServerFn({ method: "POST" })
   });
 
 export type EditorialBulkAction =
-  | "publish"
-  | "unpublish"
-  | "archive"
-  | "unarchive"
-  | "delete"
-  | "restore"
-  | "retag";
+  "publish" | "unpublish" | "archive" | "unarchive" | "delete" | "restore" | "retag";
 
 const bulkActionInput = z.object({
   action: z.enum(["publish", "unpublish", "archive", "unarchive", "delete", "restore", "retag"]),

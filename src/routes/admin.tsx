@@ -57,6 +57,7 @@ import {
   type StudioCategory,
 } from "@/features/editorial/studio";
 import {
+  getAdminReaderStats,
   getEditorialArchivePage,
   getEditorialStudioState,
   listEditorialArchiveSlugs,
@@ -87,13 +88,7 @@ export const Route = createFileRoute("/admin")({
 
 type Workspace = "website" | "portal";
 type AdminView =
-  | "overview"
-  | "homepage"
-  | "articles"
-  | "categories"
-  | "services"
-  | "requests"
-  | "plugins";
+  "overview" | "homepage" | "articles" | "categories" | "services" | "requests" | "plugins";
 
 function AdminStudioPage() {
   const { signOut } = useAuth();
@@ -791,6 +786,27 @@ function Overview({
   categories: StudioCategory[];
   onView: (view: AdminView) => void;
 }) {
+  const [readerStats, setReaderStats] = useState<{
+    total: number;
+    articles: Array<{ slug: string; title: string; views: number }>;
+  } | null>(null);
+  const [readerError, setReaderError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void getAdminReaderStats()
+      .then((result) => {
+        if (active) setReaderStats(result);
+      })
+      .catch((caught) => {
+        if (active)
+          setReaderError(
+            caught instanceof Error ? caught.message : "Could not load reader statistics.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-3">
@@ -801,6 +817,57 @@ function Overview({
           value={workspace === "website" ? "Website" : "Portal"}
           icon={workspace === "website" ? Globe2 : Store}
         />
+      </div>
+      <div className="rounded-2xl border border-[#e8e1f1] bg-white p-5 shadow-[0_8px_24px_rgba(43,25,79,0.05)] sm:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#7a2ce2]">
+              Audience
+            </p>
+            <h2 className="mt-2 text-xl font-black text-[#262638]">Readers</h2>
+            <p className="mt-1 max-w-2xl text-xs leading-5 text-[#77778a]">
+              Article reads recorded on the public site. Counts are per article; no referrer,
+              country or visitor identity is stored.
+            </p>
+          </div>
+          <span className="rounded-full bg-[#f3effa] px-3 py-1.5 text-[11px] font-bold text-[#6f23dd]">
+            {readerStats ? `${readerStats.total.toLocaleString("en-US")} total reads` : "Loading…"}
+          </span>
+        </div>
+        {readerError ? (
+          <p className="mt-4 rounded-xl border border-[#f3d6d2] bg-[#fdf6f5] px-4 py-3 text-[11px] text-[#b42318]">
+            {readerError}
+          </p>
+        ) : null}
+        {readerStats && readerStats.articles.length > 0 ? (
+          <ol className="mt-4 grid gap-2">
+            {readerStats.articles.map((article, index) => (
+              <li
+                key={article.slug}
+                className="flex items-center gap-3 rounded-xl border border-[#eeeaf6] px-3 py-2"
+              >
+                <span className="w-5 shrink-0 text-[11px] font-black text-[#a879e9]">
+                  {index + 1}
+                </span>
+                <a
+                  href={`/articles/${article.slug}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-w-0 flex-1 truncate text-xs font-semibold text-[#262638] hover:text-[#7a2ce2]"
+                >
+                  {article.title}
+                </a>
+                <span className="shrink-0 text-[11px] font-bold text-[#5b5b70]">
+                  {article.views.toLocaleString("en-US")}
+                </span>
+              </li>
+            ))}
+          </ol>
+        ) : readerStats ? (
+          <p className="mt-4 rounded-xl border border-dashed border-[#ddd3ea] px-4 py-6 text-center text-sm text-[#77778a]">
+            No article reads recorded yet.
+          </p>
+        ) : null}
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         <ActionCard
@@ -1148,135 +1215,105 @@ function CategoryPicker({
   values: number[];
   onChange: (categoryIds: number[]) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
+  // Parent first, then the subcategory under it. The old picker was a single expandable tree
+  // where any node could be ticked, so an admin could file an article under a top-level category
+  // or under a child without ever choosing its parent. The editor now asks for the parent
+  // category, then offers only that parent's children.
   const roots = useMemo(() => categories.filter((category) => category.parent === 0), [categories]);
-  const selectedCategories = values
-    .map((id) => categories.find((category) => category.id === id))
-    .filter((category): category is StudioCategory => Boolean(category));
-
   const childrenOf = (parentId: number) =>
     categories.filter((category) => category.parent === parentId);
 
-  const toggleExpanded = (categoryId: number) => {
-    setExpandedIds((current) => {
-      const next = new Set(current);
-      if (next.has(categoryId)) next.delete(categoryId);
-      else next.add(categoryId);
-      return next;
-    });
+  // Derive the parent from the saved ids so editing an existing article opens on the right
+  // branch. A saved id may be a root itself, or a child whose parent is the root.
+  const initialParentId = useMemo(() => {
+    for (const id of values) {
+      const category = categories.find((item) => item.id === id);
+      if (!category) continue;
+      if (category.parent === 0) return category.id;
+      return category.parent;
+    }
+    return 0;
+  }, [values, categories]);
+  const [parentId, setParentId] = useState<number>(initialParentId);
+  // Keep the select in step when the article being edited changes underneath it.
+  useEffect(() => {
+    setParentId(initialParentId);
+  }, [initialParentId]);
+
+  const children = parentId ? childrenOf(parentId) : [];
+  const selectedChildId = values.find((id) => children.some((child) => child.id === id)) ?? 0;
+  const parent = categories.find((category) => category.id === parentId);
+
+  const chooseParent = (nextParentId: number) => {
+    setParentId(nextParentId);
+    // Changing the parent clears the stale child: keeping it would file the article under a
+    // subcategory that does not belong to the newly chosen parent.
+    onChange(nextParentId ? [nextParentId] : []);
   };
-
-  const expandSelectedPath = () => {
-    const next = new Set<number>();
-    selectedCategories.forEach((selectedCategory) => {
-      let current: StudioCategory | undefined = selectedCategory;
-      while (current && current.parent !== 0) {
-        next.add(current.parent);
-        current = categories.find((category) => category.id === current?.parent);
-      }
-    });
-    setExpandedIds(next);
-  };
-
-  const toggleSelected = (categoryId: number) => {
-    const next = values.includes(categoryId)
-      ? values.filter((id) => id !== categoryId)
-      : [...values, categoryId];
-    onChange(next);
-  };
-
-  const selectedLabel = selectedCategories.length
-    ? selectedCategories.length === 1
-      ? selectedCategories[0].path.join(" / ")
-      : `${selectedCategories.length} categories selected`
-    : "Choose one or more categories";
-
-  const renderCategory = (category: StudioCategory, depth: number): ReactNode => {
-    const children = childrenOf(category.id);
-    const hasChildren = children.length > 0;
-    const expanded = expandedIds.has(category.id);
-    const selected = values.includes(category.id);
-
-    return (
-      <div key={category.id}>
-        <div
-          className={`flex items-center gap-1 rounded-lg px-2 py-1.5 transition ${selected ? "bg-[#f2ebff]" : "hover:bg-[#faf8ff]"}`}
-          style={{ paddingLeft: `${8 + depth * 18}px` }}
-        >
-          {hasChildren ? (
-            <button
-              type="button"
-              onClick={() => toggleExpanded(category.id)}
-              aria-label={`${expanded ? "Collapse" : "Expand"} ${category.name}`}
-              aria-expanded={expanded}
-              className="rounded-md p-1 text-[#7a2ce2] hover:bg-[#ece1ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a879e9]"
-            >
-              <ChevronRight
-                className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-90" : ""}`}
-              />
-            </button>
-          ) : (
-            <span className="w-6" aria-hidden="true" />
-          )}
-          <button
-            type="button"
-            role="option"
-            aria-selected={selected}
-            onClick={() => toggleSelected(category.id)}
-            className={`flex min-w-0 flex-1 items-center gap-2 text-left text-xs ${selected ? "font-extrabold text-[#6f23dd]" : "font-semibold text-[#4d4d60]"}`}
-          >
-            <span
-              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${selected ? "border-[#7a2ce2] bg-[#7a2ce2] text-white" : "border-[#cfc4dc] bg-white"}`}
-              aria-hidden="true"
-            >
-              {selected && <CheckCircle2 className="h-3.5 w-3.5" />}
-            </span>
-            <span className="min-w-0 truncate">{category.name}</span>
-          </button>
-        </div>
-        {hasChildren && expanded && (
-          <div>{children.map((child) => renderCategory(child, depth + 1))}</div>
-        )}
-      </div>
-    );
+  const chooseChild = (nextChildId: number) => {
+    if (!parentId) return;
+    // The parent stays in the value list so the article keeps its full category path; the child
+    // is what the article is actually filed under.
+    onChange(nextChildId ? [parentId, nextChildId] : [parentId]);
   };
 
   return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => {
-          if (!open) expandSelectedPath();
-          setOpen((current) => !current);
-        }}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        className="studio-input flex w-full items-center justify-between gap-3 text-left"
-      >
-        <span className="min-w-0 truncate">{selectedLabel}</span>
-        <ChevronDown
-          className={`h-4 w-4 shrink-0 text-[#7a2ce2] transition-transform ${open ? "rotate-180" : ""}`}
-        />
-      </button>
-      {open && (
-        <div
-          role="listbox"
-          aria-label="Article categories"
-          aria-multiselectable="true"
-          className="absolute z-20 mt-2 max-h-80 w-full overflow-y-auto rounded-xl border border-[#e5dff0] bg-white p-2 shadow-[0_16px_35px_rgba(43,25,79,0.14)]"
+    <div className="grid gap-3">
+      <label className="block">
+        <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
+          Parent category
+        </span>
+        <select
+          value={parentId || ""}
+          onChange={(event) => chooseParent(Number(event.target.value) || 0)}
+          aria-label="Parent category"
+          data-cy="category-parent"
+          className="studio-input"
         >
-          <div className="flex items-center justify-between gap-3 px-2 pb-2">
-            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
-              Browse categories
-            </p>
-            <span className="text-[10px] font-bold text-[#7a2ce2]">
-              {selectedCategories.length} selected
-            </span>
-          </div>
-          {roots.map((root) => renderCategory(root, 0))}
-        </div>
-      )}
+          <option value="">Choose a parent category…</option>
+          {roots.map((root) => (
+            <option key={root.id} value={root.id}>
+              {root.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
+          Subcategory
+        </span>
+        <select
+          value={selectedChildId || ""}
+          onChange={(event) => chooseChild(Number(event.target.value) || 0)}
+          disabled={!parentId || children.length === 0}
+          aria-label="Subcategory"
+          data-cy="category-child"
+          className="studio-input disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <option value="">
+            {!parentId
+              ? "Choose a parent category first"
+              : children.length === 0
+                ? "No subcategories under this parent"
+                : "Choose a subcategory…"}
+          </option>
+          {children.map((child) => (
+            <option key={child.id} value={child.id}>
+              {child.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {parent ? (
+        <p className="text-[11px] text-[#858598]">
+          Filing under:{" "}
+          <span className="font-bold text-[#6f23dd]">
+            {[parent.name, children.find((child) => child.id === selectedChildId)?.name]
+              .filter(Boolean)
+              .join(" / ")}
+          </span>
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -1327,8 +1364,37 @@ function ArticleStudio({
   const [status, setStatus] = useState<StudioArticle["status"]>("draft");
   const [publishAt, setPublishAt] = useState("");
   const [message, setMessage] = useState("");
+  // An imported WordPress story carries the category it was published under, and that category is
+  // not always present in the studio taxonomy (the feed's term list and the studio's category
+  // table are not the same set). Filtering the saved ids against `categories` alone therefore
+  // dropped them, and the save then either silently reassigned the article to the first root
+  // category or — when the taxonomy was empty — refused to save at all. That is why previously
+  // published articles could not be edited from the archive. Fall back to the article's own
+  // stored category so an edit preserves what the story was filed under.
+  const fallbackCategory = (id: number): StudioCategory | undefined => {
+    const article = editingArticle;
+    if (!article) return undefined;
+    const ids = article.categoryIds?.length ? article.categoryIds : [article.categoryId];
+    const index = ids.indexOf(id);
+    if (index === -1) return undefined;
+    const path = article.categoryPaths?.[index] ?? article.categoryPath ?? [article.category];
+    const name = path[path.length - 1] ?? article.category;
+    return {
+      id,
+      name,
+      slug: name
+        .toLowerCase()
+        .replace(/&/g, "and")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, ""),
+      parent: 0,
+      count: 0,
+      path,
+      source: "wordpress",
+    };
+  };
   const selectedCategories = categoryIds
-    .map((id) => categories.find((category) => category.id === id))
+    .map((id) => categories.find((category) => category.id === id) ?? fallbackCategory(id))
     .filter((category): category is StudioCategory => Boolean(category));
   const selectedCategory = selectedCategories[0] ?? roots[0];
   // The archive is the single place an admin finds anything they posted, so it lists every
@@ -1494,7 +1560,13 @@ function ArticleStudio({
     const article = editingArticle;
     setTitle(article.title);
     setSlug(article.slug);
-    setCategoryIds(article.categoryIds?.length ? article.categoryIds : [article.categoryId]);
+    setCategoryIds(
+      article.categoryIds?.length
+        ? article.categoryIds
+        : article.categoryId
+          ? [article.categoryId]
+          : [],
+    );
     setExcerpt(article.excerpt);
     setContent(
       article.content
