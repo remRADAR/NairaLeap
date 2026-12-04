@@ -12,7 +12,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import appCss from "../styles.css?url";
 import { AuthProvider } from "@/features/auth";
 import { LocaleProvider } from "@/features/i18n";
-import { AppSkeleton, PageTransition } from "@/components";
+import { PageTransition } from "@/components";
 
 function NotFoundComponent() {
   return (
@@ -163,7 +163,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
   errorComponent: ErrorComponent,
-  pendingComponent: AppSkeleton,
+  // The server already rendered the real route, so a pending fallback would
+  // replace that markup during hydration and trigger a React #418 mismatch.
+  wrapInSuspense: false,
 });
 
 function RootShell({ children }: { children: ReactNode }) {

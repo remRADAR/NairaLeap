@@ -189,8 +189,15 @@ interface LocaleContextValue {
 const LocaleContext = createContext<LocaleContextValue | null>(null);
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<LocaleCode>(readStoredLocale);
+  // Start from the server-rendered default so the first client render matches
+  // the server markup exactly; the stored preference is applied after mount.
+  const [locale, setLocaleState] = useState<LocaleCode>("en");
   const [culture, setCultureState] = useState<CultureCode>("neutral");
+
+  useEffect(() => {
+    const stored = readStoredLocale();
+    if (stored !== "en") setLocaleState(stored);
+  }, []);
   const routeKey = useRouterState({
     select: (state) => `${state.location.pathname}:${JSON.stringify(state.location.search)}`,
   });
