@@ -14,6 +14,15 @@ import { AuthProvider } from "@/features/auth";
 import { LocaleProvider } from "@/features/i18n";
 import { PageTransition } from "@/components";
 
+const ORGANIZATION_JSON_LD = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  name: "NairaLeap",
+  slogan: "Indicator Drivers",
+  url: "https://nairaleap.com",
+  logo: "https://nairaleap.com/nairaleap-3d-logo.png?v=20261119-official-logo",
+});
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -145,19 +154,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       { rel: "manifest", href: "/manifest.webmanifest?v=20261119-official-logo" },
     ],
-    scripts: [
-      {
-        type: "application/ld+json",
-        children: JSON.stringify({
-          "@context": "https://schema.org",
-          "@type": "Organization",
-          name: "NairaLeap",
-          slogan: "Indicator Drivers",
-          url: "https://nairaleap.com",
-          logo: "https://nairaleap.com/nairaleap-3d-logo.png?v=20261119-official-logo",
-        }),
-      },
-    ],
   }),
   shellComponent: RootShell,
   component: RootComponent,
@@ -173,9 +169,29 @@ function RootShell({ children }: { children: ReactNode }) {
     <html lang="en">
       <head>
         <HeadContent />
+        {/*
+          Rendered here rather than through `head().scripts`: the router's
+          script path emits this tag twice on the client (once from the
+          head-tag list, once from the hoisting effect), which made the
+          client <head> one child longer than the server's and threw
+          React #418 on every route. A literal element renders exactly once
+          on both sides.
+        */}
       </head>
       <body>
         {children}
+        {/*
+          JSON-LD lives in <body>, not <head>. React 19 hoists inline
+          <script> elements out of <head>, which left a second copy behind
+          and made the client <head> one child longer than the server's —
+          the cause of React #418 on every route. Structured data is valid
+          anywhere in the document, so rendering it here keeps both sides
+          identical.
+        */}
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: ORGANIZATION_JSON_LD }}
+        />
         <Scripts />
       </body>
     </html>
