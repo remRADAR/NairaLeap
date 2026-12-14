@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   canStartAgent,
   getAgentOperationalState,
+  isValidAgentSchedule,
   parseRateProfile,
   redactAuditDetail,
   type AgentConfiguration,
@@ -73,5 +74,24 @@ describe("agent operating policy", () => {
     expect(result.nested.apiKey).toBe("[REDACTED]");
     expect(result.nested.value).toBe("safe");
     expect(result.long.length).toBe(4097);
+  });
+
+  test("redacts adversarial credential keys and credential-shaped values in arrays", () => {
+    const result = redactAuditDetail({
+      credentials: "sk-live-abc12345",
+      authHeader: "Bearer eyJabc12345",
+      values: ["Bearer eyJabc12345", "password=secret", "safe"],
+    }) as { credentials: string; authHeader: string; values: string[] };
+    expect(result.credentials).toBe("[REDACTED]");
+    expect(result.authHeader).toBe("[REDACTED]");
+    expect(result.values).toEqual(["[REDACTED]", "[REDACTED]", "safe"]);
+  });
+
+  test("accepts five-field cron and approved event forms only", () => {
+    expect(isValidAgentSchedule("*/30 * * * *")).toBe(true);
+    expect(isValidAgentSchedule("@event")).toBe(true);
+    expect(isValidAgentSchedule("@on-demand")).toBe(true);
+    expect(isValidAgentSchedule("*/3o")).toBe(false);
+    expect(isValidAgentSchedule("@anything")).toBe(false);
   });
 });

@@ -2,18 +2,18 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import {
-  appendAgentAudit,
   getAgentOperationsD1,
   listRecentAgentAudits,
   listAgentConfigurations,
   listRecentAgentExecutions,
   readEmergencyStop,
-  setEmergencyStop as persistEmergencyStop,
-  updateAgentConfiguration,
+  setEmergencyStopAndAudit,
+  updateAgentConfigurationAndAudit,
 } from "./d1";
 import {
   AGENT_IDS,
   getAgentOperationalState,
+  isValidAgentSchedule,
   parseRateProfile,
   type AgentConfiguration,
 } from "./policy";
@@ -33,8 +33,15 @@ const configurationInput = z.object({
   enabled: z.boolean(),
   paused: z.boolean(),
   shadowMode: z.boolean(),
-  scheduleCron: z.string().trim().min(1).max(120),
+  scheduleCron: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .refine(isValidAgentSchedule, "Invalid schedule syntax."),
   rateProfile: z.record(z.number().finite().min(0)).default({}),
+  expectedUpdatedAt: z.string().datetime(),
+  idempotencyKey: z.string().trim().min(8).max(200),
 });
 
 export const getAgentOperationsState = createServerFn({ method: "GET" }).handler(async () => {
@@ -67,7 +74,7 @@ export const updateAgentOperationsConfiguration = createServerFn({ method: "POST
     const db = await getAgentOperationsD1();
     if (!db) throw new Error("Agent Operations persistence is not configured in this deployment.");
 
-    const configuration = await updateAgentConfiguration(db, {
+    const configuration = await updateAgentConfigurationAndAudit(db, {
       agent_id: data.agentId,
       enabled: data.enabled ? 1 : 0,
       paused: data.paused ? 1 : 0,
@@ -75,45 +82,45 @@ export const updateAgentOperationsConfiguration = createServerFn({ method: "POST
       schedule_cron: data.scheduleCron,
       rate_profile: JSON.stringify(data.rateProfile),
       updated_by: user.id,
-    });
-    await appendAgentAudit(db, {
-      actor_id: user.id,
-      event_type: "agent.configuration_updated",
-      subject_type: "agent",
-      subject_id: data.agentId,
-      detail: JSON.stringify({
-        enabled: data.enabled,
-        paused: data.paused,
-        shadowMode: data.shadowMode,
-        scheduleCron: data.scheduleCron,
-        rateProfile: data.rateProfile,
-      }),
+      expected_updated_at: data.expectedUpdatedAt,
+      idempotencyKey: data.idempotencyKey,
+      audit: {
+        actor_id: user.id,
+        event_type: "agent.configuration_updated",
+        subject_type: "agent",
+        subject_id: data.agentId,
+        detail: JSON.stringify({
+          enabled: data.enabled,
+          paused: data.paused,
+          shadowMode: data.shadowMode,
+          scheduleCron: data.scheduleCron,
+          rateProfile: data.rateProfile,
+        }),
+      },
     });
     return configuration;
   });
 
 export const setAgentEmergencyStop = createServerFn({ method: "POST" })
   .validator((input: unknown) =>
-    z.object({ active: z.boolean(), reason: z.string().trim().max(500).default("") }).parse(input),
+    z
+      .object({
+        active: z.boolean(),
+        reason: z.string().trim().max(500).default(""),
+        idempotencyKey: z.string().trim().min(8).max(200),
+      })
+      .parse(input),
   )
   .handler(async ({ data }) => {
     const user = await requireAdmin();
     const db = await getAgentOperationsD1();
     if (!db) throw new Error("Agent Operations persistence is not configured in this deployment.");
 
-    const emergencyStop = await persistEmergencyStop(db, {
+    const emergencyStop = await setEmergencyStopAndAudit(db, {
       active: data.active,
       actorId: user.id,
       reason: data.reason,
-    });
-    await appendAgentAudit(db, {
-      actor_id: user.id,
-      event_type: data.active
-        ? "governance.emergency_stop_activated"
-        : "governance.emergency_stop_cleared",
-      subject_type: "governance",
-      subject_id: "global",
-      detail: JSON.stringify({ reason: data.reason }),
+      idempotencyKey: data.idempotencyKey,
     });
     return emergencyStop;
   });

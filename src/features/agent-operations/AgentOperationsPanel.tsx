@@ -32,6 +32,7 @@ export function AgentOperationsPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
   const [stopReason, setStopReason] = useState("");
+  const [scheduleDrafts, setScheduleDrafts] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setError("");
@@ -95,7 +96,7 @@ export function AgentOperationsPanel() {
     setError("");
     try {
       const emergencyStop = await setAgentEmergencyStop({
-        data: { active, reason: stopReason.trim() },
+        data: { active, reason: stopReason.trim(), idempotencyKey: `stop:${active}:${Date.now()}` },
       });
       setOperations((current) => (current ? { ...current, emergencyStop } : current));
       setStopReason("");
@@ -115,16 +116,14 @@ export function AgentOperationsPanel() {
       const updated = await updateAgentOperationsConfiguration({
         data: {
           agentId: agent.agent_id as
-            | "A_scout"
-            | "B_verify"
-            | "C_writer"
-            | "D_social"
-            | "E_services",
+            "A_scout" | "B_verify" | "C_writer" | "D_social" | "E_services",
           enabled: Boolean(patch.enabled ?? agent.enabled),
           paused: Boolean(patch.paused ?? agent.paused),
           shadowMode: Boolean(patch.shadow_mode ?? agent.shadow_mode),
           scheduleCron: String(patch.schedule_cron ?? agent.schedule_cron),
           rateProfile: patch.rateLimits ?? agent.rateLimits,
+          expectedUpdatedAt: agent.updated_at,
+          idempotencyKey: `config:${agent.agent_id}:${Date.now()}`,
         },
       });
       setOperations((current) =>
@@ -292,13 +291,28 @@ export function AgentOperationsPanel() {
                     <label className="grid gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-[#858598]">
                       Schedule
                       <input
-                        value={agent.schedule_cron}
+                        value={scheduleDrafts[agent.agent_id] ?? agent.schedule_cron}
                         onChange={(event) =>
-                          void saveAgent(agent, { schedule_cron: event.target.value })
+                          setScheduleDrafts((current) => ({
+                            ...current,
+                            [agent.agent_id]: event.target.value,
+                          }))
                         }
                         disabled={isSaving}
                         className="studio-input text-xs normal-case tracking-normal"
                       />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void saveAgent(agent, {
+                            schedule_cron: scheduleDrafts[agent.agent_id] ?? agent.schedule_cron,
+                          })
+                        }
+                        disabled={isSaving || !(scheduleDrafts[agent.agent_id] ?? "").trim()}
+                        className="mt-1 rounded-lg bg-[#7a2ce2] px-2 py-1 text-[10px] font-bold text-white disabled:opacity-50"
+                      >
+                        Save schedule
+                      </button>
                     </label>
                   </div>
                   <div className="mt-4 rounded-xl bg-[#fbf9ff] p-3 text-xs text-[#66667a]">

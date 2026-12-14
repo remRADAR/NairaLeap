@@ -2,12 +2,7 @@ export const AGENT_IDS = ["A_scout", "B_verify", "C_writer", "D_social", "E_serv
 export type AgentId = (typeof AGENT_IDS)[number];
 
 export type AgentOperationalState =
-  | "IDLE"
-  | "RUNNING"
-  | "PAUSED"
-  | "FAILED"
-  | "AWAITING_REVIEW"
-  | "COMPLETED";
+  "IDLE" | "RUNNING" | "PAUSED" | "FAILED" | "AWAITING_REVIEW" | "COMPLETED";
 
 export type AgentConfiguration = {
   agent_id: string;
@@ -50,7 +45,9 @@ export function canStartAgent(
   return { allowed: true };
 }
 
-const SECRET_KEY = /(token|secret|password|authorization|cookie|api[-_]?key|private[-_]?key)/i;
+const SECRET_KEY =
+  /(token|secret|password|authorization|auth|cookie|credential|session|jwt|bearer|api[-_]?key|private[-_]?key)/i;
+const SECRET_VALUE = /^(?:bearer\s+|eyJ[A-Za-z0-9_-]{8,}\.?|sk-[A-Za-z0-9_-]{8,}|password\s*[:=])/i;
 
 /** Recursively redact likely credentials before they reach D1, logs, or audit records. */
 export function redactAuditDetail(value: unknown): unknown {
@@ -63,8 +60,19 @@ export function redactAuditDetail(value: unknown): unknown {
       ]),
     );
   }
-  if (typeof value === "string" && value.length > 4096) return `${value.slice(0, 4096)}…`;
+  if (typeof value === "string") {
+    if (SECRET_VALUE.test(value.trim())) return "[REDACTED]";
+    return value.length > 4096 ? `${value.slice(0, 4096)}…` : value;
+  }
   return value;
+}
+
+const FIVE_FIELD_CRON = /^(?:\S+\s+){4}\S+$/;
+const ALLOWED_AT_SCHEDULES = new Set(["@event", "@on-demand"]);
+
+export function isValidAgentSchedule(value: string): boolean {
+  const schedule = value.trim();
+  return ALLOWED_AT_SCHEDULES.has(schedule) || FIVE_FIELD_CRON.test(schedule);
 }
 
 export function parseRateProfile(value: string): Record<string, number> {
