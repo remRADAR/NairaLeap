@@ -5,6 +5,21 @@
 **Current pushed commit:** `2ee121e feat: migrate full WordPress editorial archive`
 **Remote state:** `origin/main` is synchronized and the working tree is clean.
 
+## Editorial Intelligence & Distribution workstream — relationship to the recovery programme
+
+Phase A (architecture discovery) for the new **Autonomous Editorial Intelligence, Social Distribution & Team Workspaces** subsystem is complete on branch `vibe/editorial-intelligence-phase-a-19bacc` (base: `main @ 4aeadff`). Deliverables live under `docs/engineering/`:
+
+- `EDITORIAL_INTELLIGENCE_AND_DISTRIBUTION_ARCHITECTURE.md` — verified current-state map, agents A–E, publication outbox, Cloudflare-first infrastructure, risk register. **Verdict: A — APPROVED FOR IMPLEMENTATION**, conditional on (1) administrator review, (2) a completed Manus independent review (findings section intentionally empty until Manus records evidence), and (3) shadow-mode-first sequencing per the implementation plan.
+- `AGENT_OPERATING_POLICIES.md`, `SOCIAL_PLATFORM_CAPABILITY_MATRIX.md`, `TEAM_WORKSPACES_AND_ACCESS_MODEL.md`, `EDITORIAL_AUTOMATION_DATA_MODEL.md`, `EDITORIAL_AUTOMATION_IMPLEMENTATION_PLAN.md`, `EDITORIAL_AUTOMATION_TEST_STRATEGY.md`.
+
+Relationship to the existing programme:
+
+- **Subordinate to the release gate.** Issue #16 ("Post-merge verification gate: deploy Worker and sunset Supabase") governs every deployment; this workstream authorises **no production deployment and no production schema change**. Its migrations are additive and staging-first.
+- **No interruption of unresolved regression work.** The legacy `cypress/e2e/service-navigation.cy.ts` failures and the Prettier blockers in `src/features/*/types.ts` remain owned by their own checkpoints; Phase A's tests preserve, and do not repair, them.
+- **No duplicated ownership.** The subsystem writes articles only through the established editorial repository path (`src/features/editorial/d1.ts` + `saveEditorialArticle`) and touches service requests only through `src/lib/nairaleap-d1.ts` — no second CMS, no duplicate services portal. Supabase Auth remains the identity provider; the existing 5-minute cron contract in `src/server.ts` is regression-locked.
+- **Discovery note.** The assignment referenced "Phase 6, 7 and 8 records"; no records with those identifiers exist in the repository or its history at `4aeadff`. The governing records for discovery were the D1 migrations 0001–0006, the handoff checkpoints below, and issue #16.
+- **Do not begin implementation** from this handoff: implementation starts only after the three verdict conditions are met, following `docs/engineering/EDITORIAL_AUTOMATION_IMPLEMENTATION_PLAN.md` stage order (stages 0–3 are shadow-mode; autonomous publishing is a separately gated later stage).
+
 ## What is complete
 
 The NairaLeap repository now contains the full published WordPress editorial migration from the public CMS API at `https://nairaleap.ct.ws/wp-json/`.
@@ -83,18 +98,21 @@ The CMS source endpoints used for the migration are:
 ## Motion polish checkpoint — 2026-10-07
 
 ### Recently completed
+
 - Added route-aware editorial page-enter transitions using a stable TanStack Router pathname/search key.
 - Added animated editorial menu entry, nested section/group reveal, active control treatment, and submenu hover/focus translation.
 - Added separate homepage hero frame/media entry motion, story-card reveals, carousel-card motion, ticker surface polish, and ad-slot hover feedback.
 - Extended `prefers-reduced-motion: reduce` handling to all new motion classes.
 
 ### Animation/motion decisions
+
 - Motion is CSS-first and compositor-friendly: opacity, transform, color, border, and box-shadow only.
 - The existing homepage content, route structure, ticker, 10-story limit, and carousel remain unchanged.
 - Menu animation is mount-based; no exit animation is claimed because the panel is conditionally unmounted on close.
 - Route transition keys serialize TanStack Router search state with `JSON.stringify` to remain SSR-safe.
 
 ### Verification
+
 - `npx eslint src/components/layout/EditorialLayout.tsx src/routes/index.tsx` — passed.
 - `npx tsc --noEmit` — passed.
 - `npm run build` — passed; bundler emitted existing third-party `use client` directive warnings only.
@@ -102,17 +120,20 @@ The CMS source endpoints used for the migration are:
 - Local browser smoke check — homepage rendered, with `page-enter`, `editorial-hero-in`, `editorial-card-in`, and `editorial-menu-in` computed animations observed.
 
 ### Known limitations
+
 - The legacy `cypress/e2e/service-navigation.cy.ts` suite still targets the old portal homepage at `/`; the current service directory is `/services`. Its 24 runtime failures are unrelated to this motion change and should be fixed by updating the suite contract separately.
 
 ## Portal blog link and grid tightening — 2026-10-07
 
 ### Recently completed
+
 - Tightened the homepage Top Stories grid spacing while preserving the three-column desktop layout introduced by `76fc263`.
 - Replaced the desktop portal header's text-only Blog item with a dedicated accessible `BookOpen` icon control, and added the same icon beside the mobile menu trigger.
 - Both responsive controls link to `/`, the editorial website homepage; the mobile menu retains its text Blog item for discoverability.
 - Updated the branding regression to exercise the canonical portal route at `/services` and assert the visible blog icon destination.
 
 ### Verification
+
 - Targeted ESLint for `AppLayout.tsx`, `index.tsx`, and `brand-auth.cy.ts` — passed.
 - `npx tsc --noEmit` — passed.
 - `npm run build` — passed; existing third-party `use client` directive warnings only.
@@ -121,6 +142,7 @@ The CMS source endpoints used for the migration are:
 - Full `npm run lint` remains blocked by four pre-existing Prettier errors in unrelated type files under `src/features/*/types.ts`.
 
 ### Files changed
+
 - `src/components/layout/AppLayout.tsx`
 - `src/routes/index.tsx`
 - `cypress/e2e/brand-auth.cy.ts`
@@ -128,6 +150,7 @@ The CMS source endpoints used for the migration are:
 ## Admin customer request workspace — 2026-10-07
 
 ### Recently completed
+
 - Merged customer onboarding requests into the Admin Studio → Service Portal → Request queue workspace.
 - Added a protected server-side admin read path for `service_requests`, using the signed-in Supabase user's `app_metadata.role = 'admin'` claim.
 - Added admin follow-up status controls for Submitted, In review, Resolved, and Needs attention.
@@ -135,6 +158,7 @@ The CMS source endpoints used for the migration are:
 - Added the additive migration `supabase/migrations/20261007190000_admin_service_request_access.sql` with the matching RLS policies.
 
 ### Verification
+
 - `npm run lint` — passed with 8 existing non-blocking warnings.
 - `npx tsc --noEmit` — passed.
 - `npm run build` — passed; bundler emitted existing third-party `use client` directive warnings only.
@@ -142,6 +166,7 @@ The CMS source endpoints used for the migration are:
 - `npx cypress run --spec cypress/e2e/admin-studio.cy.ts` — passed, 4 tests.
 
 ### Required deployment step
+
 - Apply the new Supabase migration after the base service-request migration.
 - Set `app_metadata.role = 'admin'` only for approved internal operators before using the queue.
 - The migration has not been applied to the production Supabase project in this checkpoint.
