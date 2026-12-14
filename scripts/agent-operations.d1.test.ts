@@ -45,11 +45,11 @@ function createD1Adapter(target: DatabaseSync): D1Database {
       const values: unknown[] = [];
       const make = (bound: unknown[]) => ({
         run: () => Promise.resolve(runBound(sql, bound)),
-        first: <T,>() =>
+        first: <T>() =>
           Promise.resolve(
             (target.prepare(sql).get(...(bound as never[])) as T | undefined) ?? null,
           ),
-        all: async <T,>() => ({
+        all: async <T>() => ({
           results: target.prepare(sql).all(...(bound as never[])) as T[],
         }),
       });
@@ -244,9 +244,10 @@ describe("phase b governance persistence (isolated local D1)", () => {
     await db.prepare(`delete from governance_emergency_stop where id = 'global'`).run();
     const stop = await readEmergencyStop(db);
     expect(stop.active).toBe(true);
-    expect(
-      canStartAgent({ enabled: 1, paused: 0 }, stop.active),
-    ).toEqual({ allowed: false, reason: "EMERGENCY_STOP" });
+    expect(canStartAgent({ enabled: 1, paused: 0 }, stop.active)).toEqual({
+      allowed: false,
+      reason: "EMERGENCY_STOP",
+    });
   });
 
   test("FB-03: a failing governance read propagates instead of reporting the stop inactive", async () => {
@@ -276,7 +277,9 @@ describe("phase b governance persistence (isolated local D1)", () => {
     await appendAgentAudit(db, entry);
     await appendAgentAudit(db, entry);
     const row = await db
-      .prepare(`select count(*) as n from agent_audit_log where idempotency_key = 'test:fb07:audit'`)
+      .prepare(
+        `select count(*) as n from agent_audit_log where idempotency_key = 'test:fb07:audit'`,
+      )
       .first<{ n: number }>();
     expect(row!.n).toBe(1);
   });

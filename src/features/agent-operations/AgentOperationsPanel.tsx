@@ -5,6 +5,7 @@ import {
   setAgentEmergencyStop,
   updateAgentOperationsConfiguration,
 } from "./server";
+import { isValidAgentSchedule } from "./policy";
 
 const stateStyles: Record<string, string> = {
   IDLE: "bg-[#f2f4f7] text-[#475467]",
@@ -33,6 +34,7 @@ export function AgentOperationsPanel() {
   const [saving, setSaving] = useState<string | null>(null);
   const [stopReason, setStopReason] = useState("");
   const [scheduleDrafts, setScheduleDrafts] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
     setError("");
@@ -94,12 +96,18 @@ export function AgentOperationsPanel() {
     }
     setSaving("global-stop");
     setError("");
+    setNotice("");
     try {
       const emergencyStop = await setAgentEmergencyStop({
         data: { active, reason: stopReason.trim(), idempotencyKey: `stop:${active}:${Date.now()}` },
       });
       setOperations((current) => (current ? { ...current, emergencyStop } : current));
       setStopReason("");
+      setNotice(
+        active
+          ? "Global emergency stop activated. Every consumer is blocked until it is cleared."
+          : "Global emergency stop cleared. Agents remain disabled unless separately enabled.",
+      );
     } catch (caught) {
       setError(
         caught instanceof Error ? caught.message : "The emergency stop could not be changed.",
@@ -112,11 +120,16 @@ export function AgentOperationsPanel() {
   const saveAgent = async (agent: Agent, patch: Partial<Agent>) => {
     setSaving(agent.agent_id);
     setError("");
+    setNotice("");
     try {
       const updated = await updateAgentOperationsConfiguration({
         data: {
           agentId: agent.agent_id as
-            "A_scout" | "B_verify" | "C_writer" | "D_social" | "E_services",
+            | "A_scout"
+            | "B_verify"
+            | "C_writer"
+            | "D_social"
+            | "E_services",
           enabled: Boolean(patch.enabled ?? agent.enabled),
           paused: Boolean(patch.paused ?? agent.paused),
           shadowMode: Boolean(patch.shadow_mode ?? agent.shadow_mode),
@@ -138,10 +151,24 @@ export function AgentOperationsPanel() {
             }
           : current,
       );
-    } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : "The agent configuration could not be saved.",
+      if (patch.schedule_cron !== undefined) {
+        setScheduleDrafts((current) => ({ ...current, [agent.agent_id]: "" }));
+      }
+      setNotice(
+        patch.schedule_cron !== undefined
+          ? `Schedule for ${agent.agent_id.replace("_", " ")} saved.`
+          : `Configuration for ${agent.agent_id.replace("_", " ")} saved.`,
       );
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "";
+      if (message.includes("AGENT_CONFIGURATION_CONFLICT")) {
+        setError(
+          `The saved configuration for ${agent.agent_id.replace("_", " ")} changed elsewhere. Reloading the latest state; re-apply your change if it is still needed.`,
+        );
+        void load();
+      } else {
+        setError(message || "The agent configuration could not be saved.");
+      }
     } finally {
       setSaving(null);
     }
@@ -178,6 +205,15 @@ export function AgentOperationsPanel() {
           className="rounded-xl border border-[#f1c5c5] bg-[#fff5f5] p-4 text-xs font-semibold text-[#a33a3a]"
         >
           {error}
+        </div>
+      ) : null}
+
+      {!error && notice ? (
+        <div
+          role="status"
+          className="rounded-xl border border-[#bfe3cb] bg-[#f0faf3] p-4 text-xs font-semibold text-[#027a48]"
+        >
+          {notice}
         </div>
       ) : null}
 
@@ -234,6 +270,9 @@ export function AgentOperationsPanel() {
             {operations.agents.map((agent) => {
               const latest = latestByAgent.get(agent.agent_id);
               const isSaving = saving === agent.agent_id;
+              const scheduleDraft = scheduleDrafts[agent.agent_id] ?? "";
+              const scheduleDirty = scheduleDraft.trim().length > 0;
+              const scheduleValid = isValidAgentSchedule(scheduleDraft);
               return (
                 <article
                   key={agent.agent_id}
@@ -291,7 +330,7 @@ export function AgentOperationsPanel() {
                     <label className="grid gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-[#858598]">
                       Schedule
                       <input
-                        value={scheduleDrafts[agent.agent_id] ?? agent.schedule_cron}
+                        value={scheduleDraft || agent.schedule_cron}
                         onChange={(event) =>
                           setScheduleDrafts((current) => ({
                             ...current,
@@ -299,16 +338,21 @@ export function AgentOperationsPanel() {
                           }))
                         }
                         disabled={isSaving}
+                        aria-invalid={scheduleDirty && !scheduleValid}
                         className="studio-input text-xs normal-case tracking-normal"
                       />
+                      {scheduleDirty && !scheduleValid ? (
+                        <span role="alert" className="font-semibold normal-case text-[#a33a3a]">
+                          Not a valid schedule. Use @event, @on-demand, or a five-field cron
+                          expression.
+                        </span>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() =>
-                          void saveAgent(agent, {
-                            schedule_cron: scheduleDrafts[agent.agent_id] ?? agent.schedule_cron,
-                          })
+                          void saveAgent(agent, { schedule_cron: scheduleDraft.trim() })
                         }
-                        disabled={isSaving || !(scheduleDrafts[agent.agent_id] ?? "").trim()}
+                        disabled={isSaving || !scheduleDirty || !scheduleValid}
                         className="mt-1 rounded-lg bg-[#7a2ce2] px-2 py-1 text-[10px] font-bold text-white disabled:opacity-50"
                       >
                         Save schedule

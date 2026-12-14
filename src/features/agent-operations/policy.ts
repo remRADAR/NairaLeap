@@ -2,7 +2,12 @@ export const AGENT_IDS = ["A_scout", "B_verify", "C_writer", "D_social", "E_serv
 export type AgentId = (typeof AGENT_IDS)[number];
 
 export type AgentOperationalState =
-  "IDLE" | "RUNNING" | "PAUSED" | "FAILED" | "AWAITING_REVIEW" | "COMPLETED";
+  | "IDLE"
+  | "RUNNING"
+  | "PAUSED"
+  | "FAILED"
+  | "AWAITING_REVIEW"
+  | "COMPLETED";
 
 export type AgentConfiguration = {
   agent_id: string;
