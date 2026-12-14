@@ -5,6 +5,32 @@
 **Current pushed commit:** `2ee121e feat: migrate full WordPress editorial archive`
 **Remote state:** `origin/main` is synchronized and the working tree is clean.
 
+## Implementation & build completion mandate — 2026-12-14 (Mistral Vibe)
+
+Three independently reviewable workstreams were implemented; **nothing is merged, deployed, or
+independently approved**. Full evidence: `docs/engineering/NAIRALEAP_IMPLEMENTATION_AND_BUILD_COMPLETION_REPORT.md`
+and `docs/engineering/NAIRALEAP_BASELINE_REPORT.md`.
+
+- **Admin Studio Cypress (PR #28, `remediation/cypress-admin-studio @ e129b57`)** — root cause
+  was client-side notice clobbering in `src/routes/admin.tsx` (sync effect + `resetEditor`
+  overwrote save/delete messages); fixed in place; CI run `49402198198` green on the final
+  commit. Do not re-diagnose production schema drift; the earlier hypothesis is superseded.
+- **Phase B governance hardening (PR #29, `mistral/phase-b-governance-hardening`)** — FB-01
+  through FB-08 closed on top of `remediation/phase-b-governance @ 4dd24c0`. **Runtime defect
+  found and fixed:** 0008's partial unique idempotency indexes were unusable as upsert conflict
+  targets (SQLite rejects them), so every idempotent append would have failed on D1; 0008 now
+  uses full unique indexes with `DROP INDEX IF EXISTS` self-healing. New isolated-D1
+  integration suite: `scripts/agent-operations.d1.test.ts` (35 tests pass with the unit suite).
+  FB-09 closure matrix is §C of the completion report. Awaiting independent review.
+- **Editorial Intelligence foundation (PR #30, `mistral/editorial-intelligence-foundation`,
+  based on `main @ 4aeadff`)** — additive migration `0009` (number reserved after Phase B's
+  0007/0008): source registry with approval gating, discovery/dedup, verification states,
+  revisions, attribution, rights/licence metadata, publication outbox structure; plus
+  `docs/engineering/EDITORIAL_PUBLICATION_EVENT_DESIGN.md` covering all three verified
+  publication paths. No emitter/consumer, no scraping, no publishing, no distribution.
+- **Explicitly not done (unauthorized):** merge to `main`, production deployment or migration,
+  credential/permission changes, agent activation, Phase C. PRs #26 and #27 untouched.
+
 ## Editorial Intelligence & Distribution workstream — relationship to the recovery programme
 
 Phase A (architecture discovery) for the new **Autonomous Editorial Intelligence, Social Distribution & Team Workspaces** subsystem is complete on branch `vibe/editorial-intelligence-phase-a-19bacc` (base: `main @ 4aeadff`). Deliverables live under `docs/engineering/`:
