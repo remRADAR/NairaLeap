@@ -4,6 +4,7 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 import {
   appendAgentAudit,
   getAgentOperationsD1,
+  listRecentAgentAudits,
   listAgentConfigurations,
   listRecentAgentExecutions,
   readEmergencyStop,
@@ -41,10 +42,11 @@ export const getAgentOperationsState = createServerFn({ method: "GET" }).handler
   const db = await getAgentOperationsD1();
   if (!db) throw new Error("Agent Operations persistence is not configured in this deployment.");
 
-  const [configurations, emergencyStop, executions] = await Promise.all([
+  const [configurations, emergencyStop, executions, audits] = await Promise.all([
     listAgentConfigurations(db),
     readEmergencyStop(db),
     listRecentAgentExecutions(db, 100),
+    listRecentAgentAudits(db, 100),
   ]);
   const latestByAgent = new Map<string, (typeof executions)[number]>();
   for (const execution of executions) {
@@ -55,7 +57,7 @@ export const getAgentOperationsState = createServerFn({ method: "GET" }).handler
     state: getAgentOperationalState(configuration, latestByAgent.get(configuration.agent_id)),
     rateLimits: parseRateProfile(configuration.rate_profile),
   }));
-  return { agents, emergencyStop, executions };
+  return { agents, emergencyStop, executions, audits };
 });
 
 export const updateAgentOperationsConfiguration = createServerFn({ method: "POST" })

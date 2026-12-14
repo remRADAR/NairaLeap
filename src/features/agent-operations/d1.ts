@@ -213,3 +213,20 @@ export async function listRecentAgentExecutions(
     .all<AgentExecution>();
   return result.results;
 }
+
+export async function listRecentAgentAudits(
+  db: D1Database,
+  limit = 100,
+): Promise<AgentAuditEntry[]> {
+  const safeLimit = Math.min(Math.max(Math.trunc(limit) || 20, 1), 100);
+  const result = await db
+    .prepare(
+      `select id, actor_id, event_type, subject_type, subject_id, detail, created_at
+         from agent_audit_log
+        order by created_at desc
+        limit ?1`,
+    )
+    .bind(safeLimit)
+    .all<AgentAuditEntry>();
+  return result.results;
+}
