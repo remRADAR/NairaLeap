@@ -108,18 +108,24 @@ All against a fresh isolated local D1 (`--persist-to /tmp/ws-c-d1`); no producti
 | Production build           | `npm run build`                                                                                         | Succeeds ✅                                                                                              |
 | Cypress (Workstream A)     | CI run 49402198198                                                                                      | Green (both jobs) ✅                                                                                     |
 
-Cypress on PR #29 exercises the admin-notice bug fixed only on `remediation/cypress-admin-studio`
-(PR #28) — the workstreams are intentionally independent; any such failures there trace to PR
-#28's root cause, not to Phase B changes.
+Cypress on PR #29's head `6c521c4` (run
+[49407499369](https://github.com/remRADAR/NairaLeap/actions/runs/49407499369)): typecheck,
+audits, HTML helper tests and build **green**; the Cypress job fails in exactly the two specs
+fixed only on `remediation/cypress-admin-studio` (PR #28) — `admin-article-edit-published`
+(4 of 5) and `admin-article-delete` (4 of 6) — and every failure is the verified
+missing-confirmation signature ("Published …" / "Draft saved for …" never rendered), i.e. the
+PR #28 root cause, not a Phase B regression. Authentication, D1 binding, persistence, and all
+other specs pass. The workstreams are intentionally independent; that fix is deliberately not
+duplicated onto this branch.
 
 ## F. Branch and pull request register
 
-| Workstream                            | Branch                                                                                         | Base → head commits   | PR                     | CI                                                                                  |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------- | ---------------------- | ----------------------------------------------------------------------------------- |
-| A — Cypress remediation               | `remediation/cypress-admin-studio`                                                             | `e6c116f` → `e129b57` | #28 (updated in place) | [49402198198](https://github.com/remRADAR/NairaLeap/actions/runs/49402198198) green |
-| B — Phase B governance                | `mistral/phase-b-governance-hardening` (= `origin/remediation/phase-b-governance` + 4 commits) | `4dd24c0` → `b68299b` | #29 (draft)            | run `49406732839` (typecheck/build job green; Cypress pending at write time)        |
-| D — Editorial Intelligence foundation | `mistral/editorial-intelligence-foundation`                                                    | `4aeadff` → `09209f6` | #30 (draft)            | pending at write time                                                               |
-| Reference only (untouched)            | `vibe/phase-b-security-audit-75616b` (#27), `vibe/editorial-intelligence-phase-a-19bacc` (#26) | —                     | #27, #26               | not modified                                                                        |
+| Workstream                            | Branch                                                                                         | Base → head commits   | PR                     | CI                                                                                                                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A — Cypress remediation               | `remediation/cypress-admin-studio`                                                             | `e6c116f` → `e129b57` | #28 (updated in place) | [49402198198](https://github.com/remRADAR/NairaLeap/actions/runs/49402198198) green                                                                                |
+| B — Phase B governance                | `mistral/phase-b-governance-hardening` (= `origin/remediation/phase-b-governance` + 4 commits) | `4dd24c0` → `6c521c4` | #29 (draft)            | [49407499369](https://github.com/remRADAR/NairaLeap/actions/runs/49407499369): typecheck/build green; Cypress fails only in the two specs owned by PR #28 (see §E) |
+| D — Editorial Intelligence foundation | `mistral/editorial-intelligence-foundation`                                                    | `4aeadff` → `09209f6` | #30 (draft)            | to be confirmed at review time                                                                                                                                     |
+| Reference only (untouched)            | `vibe/phase-b-security-audit-75616b` (#27), `vibe/editorial-intelligence-phase-a-19bacc` (#26) | —                     | #27, #26               | not modified                                                                                                                                                       |
 
 Commits on PR #29 branch: `f3d9d22` (cron validation, deep redaction, idempotency index fix,
 D1 integration suite), `b8b5130` (adversarial redaction + cron tests), `c9c42f3` (Admin
@@ -130,7 +136,7 @@ Operations draft-to-saved flow), `b68299b` (baseline report).
 **Review the final commits, not the earlier audit baseline:**
 
 - PR #28 head `e129b57` (Cypress fix + CI evidence).
-- PR #29 head `b68299b` (Phase B closure; compare each FB row in §C against its listed commit).
+- PR #29 head `6c521c4` (Phase B closure; compare each FB row in §C against its listed commit).
 - PR #30 head `09209f6` (foundation schema + publication event design).
 
 No review approval is claimed or represented here. PR #27's "APPROVED WITH CONDITIONS" applies
