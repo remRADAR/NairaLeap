@@ -71,6 +71,7 @@ jobs:
     name: Cypress admin studio specs
     runs-on: ubuntu-latest
     needs: audits
+    environment: Preview
     timeout-minutes: 20
 
     steps:
