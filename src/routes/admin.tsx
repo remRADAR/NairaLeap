@@ -1587,13 +1587,14 @@ function ArticleStudio({
     setAuthor(article.author);
     setStatus(article.status);
     setPublishAt(article.publishAt ? article.publishAt.slice(0, 16) : "");
-    setMessage(
-      article.source === "legacy"
-        ? "Editing an imported legacy article. Saving creates a managed studio override."
-        : "",
-    );
+    // No setMessage here: this effect also runs right after a save (the editor state handlers
+    // update selectedId/editingArticle), and overwriting `message` would wipe the
+    // "Published …"/"Draft saved for …" notice before it can be read. The legacy-override
+    // notice is set where an article is actually opened from the archive instead.
   }, [selectedId, editingArticle]);
-  const resetEditor = () => {
+  const resetEditor = (
+    nextMessage = "New article ready. It will remain a draft until you choose an action.",
+  ) => {
     setSelectedId(null);
     setEditingArticle(null);
     setTitle("");
@@ -1608,7 +1609,7 @@ function ArticleStudio({
     setAuthor("NairaLeap Editorial");
     setStatus("draft");
     setPublishAt("");
-    setMessage("New article ready. It will remain a draft until you choose an action.");
+    setMessage(nextMessage);
   };
   const deleteArticle = async () => {
     if (!editingArticle) return;
@@ -1623,12 +1624,14 @@ function ArticleStudio({
       const result = await runEditorialBulkAction({
         data: { action: "delete", slugs: [editingArticle.slug] },
       });
-      setMessage(
-        result.updated.length > 0
+      const trashed = result.updated.length > 0;
+      // The trash result is the message the admin needs, so it becomes the reset editor's
+      // notice instead of being set before resetEditor() and immediately overwritten.
+      resetEditor(
+        trashed
           ? `Moved \u201c${editingArticle.title}\u201d to trash. Restore it from the Trash filter.`
           : `Could not move \u201c${editingArticle.title}\u201d to trash.`,
       );
-      resetEditor();
       onSaved();
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : "Could not move the article to trash.");
@@ -1767,7 +1770,7 @@ function ArticleStudio({
           </div>
           <button
             type="button"
-            onClick={resetEditor}
+            onClick={() => resetEditor()}
             className="inline-flex items-center gap-2 rounded-xl bg-[#7a2ce2] px-4 py-3 text-xs font-bold text-white"
           >
             <Plus className="h-4 w-4" /> New article
@@ -1948,6 +1951,13 @@ function ArticleStudio({
                     onClick={() => {
                       setSelectedId(article.id);
                       setEditingArticle(article);
+                      // Opening an imported story warns that a save creates a managed override;
+                      // opening a studio article clears any stale notice from a previous action.
+                      setMessage(
+                        article.source === "legacy"
+                          ? "Editing an imported legacy article. Saving creates a managed studio override."
+                          : "",
+                      );
                     }}
                     className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                   >
