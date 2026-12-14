@@ -108,7 +108,7 @@ jobs:
           bunx wrangler d1 migrations apply nairaleap-data \
             --local \
             --persist-to "$RUNNER_TEMP/nairaleap-d1" \
-            --config wrangler.jsonc --force
+            --config wrangler.jsonc
 
       - name: Start checked-out Worker
         env:
