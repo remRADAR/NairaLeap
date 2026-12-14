@@ -7,11 +7,10 @@
 // credentials are supplied as repository secrets, so a missing value there is a hard failure
 // rather than a green skip — a silent skip would report a passing suite that never ran.
 //
-// The specs never touch real editorial content. Each one publishes its own throwaway article
-// through the editor, edits that, and trashes it again, so running the suite against a
-// production studio cannot alter a real published story. The one exception is the legacy
-// read-only check, which opens an imported article and asserts its content loads without
-// ever saving it.
+// The specs never touch real editorial content. CI runs them against an ephemeral local D1;
+// each one publishes its own throwaway article through the editor, edits that, and trashes it
+// again. The one exception is the legacy read-only check, which opens an imported article and
+// asserts its content loads without ever saving it.
 // Marks this file as a module so its top-level consts do not collide with the other specs'
 // (Cypress compiles each spec separately, but the shared tsconfig typechecks them together).
 export {};
@@ -230,7 +229,7 @@ describe("Admin studio edit of a previously published article", () => {
 
   it("loads an imported legacy article's content without modifying it", () => {
     // Read-only: this opens a real imported story and asserts its content loads, but never
-    // saves, so no production content is altered.
+    // saves, so no editorial content is altered.
     filterBy("published");
     searchFor("");
 
