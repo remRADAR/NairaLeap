@@ -116,10 +116,17 @@ jobs:
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: |
           set -euo pipefail
-          cat > .dev.vars <<EOF
-          VITE_SUPABASE_URL=$VITE_SUPABASE_URL
-          VITE_SUPABASE_PUBLISHABLE_KEY=$VITE_SUPABASE_PUBLISHABLE_KEY
-          EOF
+          node <<'NODE'
+          const fs = require("fs");
+          const path = ".output/server/wrangler.json";
+          const config = JSON.parse(fs.readFileSync(path, "utf8"));
+          config.vars = {
+            ...(config.vars || {}),
+            VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL,
+            VITE_SUPABASE_PUBLISHABLE_KEY: process.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+          };
+          fs.writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
+          NODE
           bunx wrangler dev \
             --local \
             --persist-to "$RUNNER_TEMP/nairaleap-d1" \
