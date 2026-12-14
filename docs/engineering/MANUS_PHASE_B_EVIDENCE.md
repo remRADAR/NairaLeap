@@ -3,6 +3,7 @@
 **Baseline:** `e27522074c18889e99845401c843f33705a2974b`  
 **Implementation branch:** `manus/nairaleap-phase-b-foundation`  
 **Implementation commit:** `df9487684c320a98658605bda5cdf57f077dac28`  
+**UI/handoff close-out baseline:** `de4a797e87235286be676e8e360f522c4f3461c0`  
 **Phase:** B / Stage 0 Foundations  
 **Date:** 2026-12-14
 
@@ -22,18 +23,19 @@ Existing editorial and service-request tables were not altered. No production da
 
 ## Verified locally
 
-- `npx wrangler d1 migrations apply nairaleap-data --local --config wrangler.jsonc -y` — passed all seven local migrations, including `0007_agent_operations_foundations.sql`.
+- `npx wrangler d1 migrations apply nairaleap-data --local --config wrangler.jsonc` — passed all seven local migrations, including `0007_agent_operations_foundations.sql`; a second apply reported no migrations to apply.
 - `bun test scripts/agent-operations.test.ts` — 5 passed, 0 failed, 15 assertions.
 - `./node_modules/.bin/tsc --noEmit` — passed.
 - `./node_modules/.bin/prettier --check ...` on all changed TypeScript, test, and Markdown files — passed.
 - `./node_modules/.bin/vite build` — passed client, SSR, and Nitro/Cloudflare artifact generation.
 - `./node_modules/.bin/eslint .` — 0 errors; 8 existing Fast Refresh warnings remain in unrelated UI/auth files.
 - `git diff --check` — passed with no whitespace errors.
-- Local D1 query after migration — 5 seeded agent configurations, 1 global stop row, and `active = 0`.
+- Local D1 query after migration — 5 seeded agent configurations, 0 enabled, 5 shadow-mode, 1 global stop row, and `active = 0`.
+- Disposable local rollback/recreate rehearsal — dropped only the four additive tables, reset only the local `0007` migration ledger row, reapplied `0007`, and recovered the same 5/0/5 seed state.
 
 ## CI verified
 
-Not verified. No CI workflow was triggered from this branch, and no remote branch was created or pushed.
+Not verified. No CI workflow was triggered from this branch. The feature branch was published and independently checked with `git ls-remote` and GitHub API; no production deployment was triggered.
 
 ## Independently reviewed
 
@@ -57,7 +59,7 @@ Not deployed. No production or staging deployment was initiated.
 
 ## Known limitations and defects
 
-- The Admin Studio Agent Operations visual shell is not implemented in this slice.
+- The development-only Admin Studio Agent Operations panel is implemented in the final close-out and reads real server-function state, audit history, and execution history. It does not activate consumers.
 - No agent consumer, news source registry, queue, social adapter, or publication outbox is enabled by this slice.
 - D1 repository methods assume the migration has been applied; server functions return a configuration error when the binding is absent.
 - Full Cypress, staging, and remote migration verification were not run.
