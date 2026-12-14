@@ -87,11 +87,74 @@ describe("agent operating policy", () => {
     expect(result.values).toEqual(["[REDACTED]", "[REDACTED]", "safe"]);
   });
 
+  test("redacts credential-shaped values embedded in plain strings and nested structures", () => {
+    const result = redactAuditDetail({
+      note: "request failed with authorization: Bearer abcd1234567890abcdef12; retrying",
+      mixed: "the jwt eyJhbGciOiJIUzI1NiJ9.e30.abc12345 was rejected",
+      assignment: "password=hunter2 was rotated",
+      nestedArray: [
+        { cookie: "session=abc123", keep: "visible" },
+        ["Bearer abcdef1234567890abcd", { apiKey: "sk-live-zzzz12345678" }],
+      ],
+    }) as Record<string, unknown>;
+    expect(result.note).toBe("[REDACTED]");
+    expect(result.mixed).toBe("[REDACTED]");
+    expect(result.assignment).toBe("[REDACTED]");
+    const nested = result.nestedArray as unknown[];
+    expect((nested[0] as Record<string, string>).cookie).toBe("[REDACTED]");
+    expect((nested[0] as Record<string, string>).keep).toBe("visible");
+    expect((nested[1] as string[])[0]).toBe("[REDACTED]");
+    expect((nested[1] as Record<string, string>)[1].apiKey).toBe("[REDACTED]");
+  });
+
+  test("keeps benign strings that merely look adjacent to secret patterns", () => {
+    const result = redactAuditDetail({
+      reference: "task-12345678 completed",
+      policyNote: "password policy updated for Q3",
+      plain: "awaiting authorization from the compliance team",
+    }) as Record<string, string>;
+    expect(result.reference).toBe("task-12345678 completed");
+    expect(result.policyNote).toBe("password policy updated for Q3");
+    expect(result.plain).toBe("awaiting authorization from the compliance team");
+  });
+
   test("accepts five-field cron and approved event forms only", () => {
     expect(isValidAgentSchedule("*/30 * * * *")).toBe(true);
     expect(isValidAgentSchedule("@event")).toBe(true);
     expect(isValidAgentSchedule("@on-demand")).toBe(true);
-    expect(isValidAgentSchedule("*/3o")).toBe(false);
     expect(isValidAgentSchedule("@anything")).toBe(false);
+  });
+
+  test("accepts representative valid cron expressions across all five fields", () => {
+    const valid = [
+      "0 0 1 1 *",
+      "15,45 */6 1-15 1,7 0-7",
+      "0-23/2 * * * *",
+      "* * * * 7",
+      "5 5 5 5 5",
+      "59 23 31 12 0",
+    ];
+    for (const schedule of valid) expect(isValidAgentSchedule(schedule)).toBe(true);
+  });
+
+  test("rejects malformed, out-of-range, and invalid step cron expressions", () => {
+    const invalid = [
+      "*/3o * * * *",
+      "*/0 * * * *",
+      "5/2 * * * *",
+      "1-5/0 * * * *",
+      "5-2 * * * *",
+      "60 * * * *",
+      "* 24 * * *",
+      "* * 0 * *",
+      "* * * 13 *",
+      "* * * * 8",
+      "* * * *",
+      "* * * * * *",
+      "1,,2 * * * *",
+      "*/30  * * *",
+      "* * * * *extra",
+    ];
+    for (const schedule of invalid) expect(isValidAgentSchedule(schedule)).toBe(false);
   });
 });
