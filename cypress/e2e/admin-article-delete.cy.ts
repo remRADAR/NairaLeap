@@ -6,9 +6,9 @@
 // credentials are supplied as repository secrets, so a missing value there is a hard failure
 // rather than a green skip — a silent skip would report a passing suite that never ran.
 //
-// The specs never touch real editorial content. Each one creates its own throwaway drafts
-// through the editor, acts on those, and trashes them again, so running the suite against a
-// production studio cannot delete a published story.
+// The specs never touch real editorial content. CI runs them against an ephemeral local D1;
+// each one creates its own throwaway drafts through the editor, acts on those, and trashes them
+// again.
 // Marks this file as a module so its top-level consts do not collide with the other specs'
 // (Cypress compiles each spec separately, but the shared tsconfig typechecks them together).
 export {};
