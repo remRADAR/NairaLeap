@@ -142,13 +142,23 @@ const toSortableDate = (label: string | undefined) => {
   return Number.isNaN(time) ? 0 : time;
 };
 
+// Cypress creates uniquely named fixtures so its cleanup can find them. A previous run left
+// published fixtures in the shared editorial database, which made those test titles public.
+// Keep this guard at the public boundary rather than deleting rows so Admin Studio can still
+// inspect and remove the orphaned fixtures safely.
+const isCypressFixtureTitle = (title: string | undefined) =>
+  /^CYPRESS-(?:PUBLISH|DELETE)-/i.test(title?.trim() ?? "");
+
 // Saved studio articles take precedence over the imported archive, but the merged feed
 // must stay in reverse-chronological order so the hero is always the newest story.
 const mergePublishedArticles = (base: EditorialPost[], saved: StudioArticle[]) => {
-  const savedBySlug = new Map(saved.map((post) => [post.slug, post]));
+  const publicSaved = saved.filter((post) => !isCypressFixtureTitle(post.title));
+  const savedBySlug = new Map(publicSaved.map((post) => [post.slug, post]));
   const remaining = base.filter((post) => !savedBySlug.has(post.slug));
   return [
-    ...saved.filter((post) => post.status === "published" && !post.archivedAt && !post.deletedAt),
+    ...publicSaved.filter(
+      (post) => post.status === "published" && !post.archivedAt && !post.deletedAt,
+    ),
     ...remaining,
   ].sort((a, b) => toSortableDate(b.date) - toSortableDate(a.date));
 };
@@ -228,7 +238,12 @@ export const getEditorialPostBySlug = createServerFn({ method: "GET" })
     const override = db ? await findEditorialArticleOverride(db, data.slug) : null;
     if (override) {
       // Archived stories stay readable by direct URL; trashed ones must 404.
-      if (override.status !== "published" || override.deletedAt) return null;
+      if (
+        override.status !== "published" ||
+        override.deletedAt ||
+        isCypressFixtureTitle(override.title)
+      )
+        return null;
       return withEditorialImageFallbacks([override])[0] ?? null;
     }
     const base = await getWordPressPosts();
