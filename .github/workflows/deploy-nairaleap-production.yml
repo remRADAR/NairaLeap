@@ -105,3 +105,6 @@ jobs:
           curl --fail --silent --show-error --retry 3 --connect-timeout 10 --max-time 30 https://nairaleap.com/ -o /tmp/nairaleap-home.html
           grep -qi "NairaLeap" /tmp/nairaleap-home.html
           ! grep -q "D1_ERROR\|no such column\|Something went wrong" /tmp/nairaleap-home.html
+
+      - name: Verify production editorial feed has no Cypress fixtures
+        run: node scripts/verify-public-editorial-feed.mjs https://nairaleap.com/

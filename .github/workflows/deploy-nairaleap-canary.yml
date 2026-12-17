@@ -149,3 +149,6 @@ jobs:
 
           echo "The deployment command completed, but staging verification failed."
           exit 1
+
+      - name: Verify staging editorial feed has no Cypress fixtures
+        run: node scripts/verify-public-editorial-feed.mjs https://staging.nairaleap.com/

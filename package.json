@@ -15,6 +15,7 @@
     "audit:insurance": "bun run scripts/audit-insurance.ts",
     "audit:html-text": "bun test scripts/audit-html-text.test.ts",
     "audit:editorial-images": "node scripts/audit-editorial-images.mjs",
+    "verify:public-editorial-feed": "node scripts/verify-public-editorial-feed.mjs",
     "recover:editorial-images": "node scripts/recover-missing-editorial-images.mjs --search-fallback",
     "audit:leapbot-boundaries": "bun run scripts/audit-leapbot-boundaries.ts",
     "audit:leapbot-workflow-boundaries": "bun run scripts/audit-leapbot-workflow-boundaries.ts",
