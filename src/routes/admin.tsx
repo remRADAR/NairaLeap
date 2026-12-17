@@ -76,6 +76,7 @@ import {
   deriveParentIdFromValues,
   selectableParentCategories,
 } from "@/features/editorial/taxonomy";
+import { getAdminTrafficOverview, type TrafficOverview } from "@/features/editorial/traffic";
 import { SERVICE_CATALOG } from "@/features/services/serviceCatalog";
 import {
   exportAdminServiceRequests,
@@ -1387,6 +1388,8 @@ function Overview({
     articles: Array<{ slug: string; title: string; views: number }>;
   } | null>(null);
   const [readerError, setReaderError] = useState("");
+  const [traffic, setTraffic] = useState<TrafficOverview | null>(null);
+  const [trafficError, setTrafficError] = useState("");
   useEffect(() => {
     let active = true;
     void getAdminReaderStats()
@@ -1397,6 +1400,16 @@ function Overview({
         if (active)
           setReaderError(
             caught instanceof Error ? caught.message : "Could not load reader statistics.",
+          );
+      });
+    void getAdminTrafficOverview()
+      .then((result) => {
+        if (active) setTraffic(result);
+      })
+      .catch((caught) => {
+        if (active)
+          setTrafficError(
+            caught instanceof Error ? caught.message : "Could not load traffic statistics.",
           );
       });
     return () => {
@@ -1414,6 +1427,7 @@ function Overview({
           icon={workspace === "website" ? Globe2 : Store}
         />
       </div>
+      <TrafficPanel traffic={traffic} error={trafficError} />
       <div className="rounded-2xl border border-[#e8e1f1] bg-white p-5 shadow-[0_8px_24px_rgba(43,25,79,0.05)] sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -1751,6 +1765,131 @@ function HomepageStudio({
         {saved && <span className="text-xs font-bold text-[#2f8a5b]">Saved</span>}
       </div>
     </form>
+  );
+}
+
+const formatTrafficDay = (day: string) => {
+  const time = new Date(`${day}T00:00:00.000Z`).getTime();
+  if (Number.isNaN(time)) return day;
+  return new Intl.DateTimeFormat("en-NG", { day: "numeric", month: "short" }).format(time);
+};
+
+/**
+ * Site traffic on the admin overview: page views and anonymous unique visitors recorded on the
+ * public site, with a 14-day trend and the most visited paths. Visitors are counted through a
+ * daily-rotating salted hash — no IP address, user agent or referrer is ever stored, so the
+ * dashboard can answer "how much traffic and how many people" but can never identify anyone.
+ */
+function TrafficPanel({ traffic, error }: { traffic: TrafficOverview | null; error: string }) {
+  const maxTrendViews = Math.max(1, ...(traffic?.trend.map((point) => point.views) ?? [0]));
+  return (
+    <div className="rounded-2xl border border-[#e8e1f1] bg-white p-5 shadow-[0_8px_24px_rgba(43,25,79,0.05)] sm:p-7">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#7a2ce2]">
+            Front-end traffic
+          </p>
+          <h2 className="mt-2 text-xl font-black text-[#262638]">Visits &amp; visitors</h2>
+          <p className="mt-1 max-w-2xl text-xs leading-5 text-[#77778a]">
+            Page views and anonymous unique visitors recorded on the public site. Visitors are
+            counted with a daily-rotating hash; no IP address, user agent or referrer is stored.
+          </p>
+        </div>
+        {traffic ? (
+          <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+            <span
+              data-cy="traffic-today"
+              className="rounded-full bg-[#f3effa] px-3 py-1.5 text-[#6f23dd]"
+            >
+              Today: {traffic.today.views.toLocaleString("en-US")} views ·{" "}
+              {traffic.today.visitors.toLocaleString("en-US")} visitors
+            </span>
+            <span className="rounded-full bg-[#f3effa] px-3 py-1.5 text-[#6f23dd]">
+              7 days: {traffic.last7Days.views.toLocaleString("en-US")} views ·{" "}
+              {traffic.last7Days.visitors.toLocaleString("en-US")} visitors
+            </span>
+            <span className="rounded-full bg-[#f8f7fb] px-3 py-1.5 text-[#5b5b70]">
+              30 days: {traffic.last30Days.views.toLocaleString("en-US")} views ·{" "}
+              {traffic.last30Days.visitors.toLocaleString("en-US")} visitors
+            </span>
+          </div>
+        ) : (
+          <span className="rounded-full bg-[#f3effa] px-3 py-1.5 text-[11px] font-bold text-[#6f23dd]">
+            Loading…
+          </span>
+        )}
+      </div>
+
+      {error ? (
+        <p className="mt-4 rounded-xl border border-[#f3d6d2] bg-[#fdf6f5] px-4 py-3 text-[11px] text-[#b42318]">
+          {error}
+        </p>
+      ) : null}
+
+      {traffic && traffic.trend.length > 0 ? (
+        <div className="mt-5">
+          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
+            Last 14 days
+          </p>
+          <div className="mt-3 flex h-24 items-end gap-1.5" data-cy="traffic-trend">
+            {traffic.trend.map((point) => (
+              <div
+                key={point.day}
+                className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1"
+                title={`${formatTrafficDay(point.day)}: ${point.views} views, ${point.visitors} visitors`}
+              >
+                <div
+                  className="w-full max-w-8 rounded-t-md bg-[#7a2ce2]/80"
+                  style={{
+                    height: `${Math.max(4, Math.round((point.views / maxTrendViews) * 80))}px`,
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="mt-1 flex gap-1.5">
+            {traffic.trend.map((point) => (
+              <span
+                key={point.day}
+                className="min-w-0 flex-1 truncate text-center text-[9px] text-[#a29caf]"
+              >
+                {formatTrafficDay(point.day)}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : traffic ? (
+        <p className="mt-4 rounded-xl border border-dashed border-[#ddd3ea] px-4 py-6 text-center text-sm text-[#77778a]">
+          No traffic recorded yet. Public page views appear here as visitors browse the site.
+        </p>
+      ) : null}
+
+      {traffic && traffic.topPaths.length > 0 ? (
+        <div className="mt-5">
+          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
+            Most visited pages (7 days)
+          </p>
+          <ol className="mt-3 grid gap-2 md:grid-cols-2">
+            {traffic.topPaths.map((entry, index) => (
+              <li
+                key={entry.path}
+                className="flex items-center gap-3 rounded-xl border border-[#eeeaf6] px-3 py-2"
+              >
+                <span className="w-5 shrink-0 text-[11px] font-black text-[#a879e9]">
+                  {index + 1}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#262638]">
+                  {entry.path}
+                </span>
+                <span className="shrink-0 text-[11px] font-bold text-[#5b5b70]">
+                  {entry.views.toLocaleString("en-US")}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
