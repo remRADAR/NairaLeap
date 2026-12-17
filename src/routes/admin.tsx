@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   BookOpen,
+  Bot,
   CheckCircle2,
   ClipboardList,
   ChevronDown,
@@ -76,6 +77,7 @@ import {
 } from "@/features/service-requests";
 import { getAdminAccess } from "@/features/auth/server";
 import { useAuth } from "@/features/auth";
+import { AgentOperationsPanel } from "@/features/agent-operations/AgentOperationsPanel";
 
 export const Route = createFileRoute("/admin")({
   beforeLoad: async ({ location }) => {
@@ -94,7 +96,8 @@ type AdminView =
   | "categories"
   | "services"
   | "requests"
-  | "plugins";
+  | "plugins"
+  | "agent-operations";
 
 function AdminStudioPage() {
   const { signOut } = useAuth();
@@ -246,6 +249,7 @@ function AdminStudioPage() {
             {view === "services" && <PortalServices />}
             {view === "requests" && <PortalRequests />}
             {view === "plugins" && <PluginStudio workspace={workspace} />}
+            {view === "agent-operations" && <AgentOperationsPanel />}
           </main>
         </div>
       </div>
@@ -281,7 +285,7 @@ function AdminSidebar({
             onWorkspaceChange(groupWorkspace);
             onNavigate(id);
           }}
-          className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold transition ${view === id && ((workspace === "website" && ["overview", "homepage", "articles", "categories"].includes(id)) || (workspace === "portal" && ["overview", "services", "requests"].includes(id)) || id === "plugins") ? "bg-[#f2ebff] text-[#6f23dd]" : "text-[#6f6f82] hover:bg-[#faf8ff]"}`}
+          className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold transition ${view === id && ((workspace === "website" && ["overview", "homepage", "articles", "categories"].includes(id)) || (workspace === "portal" && ["overview", "services", "requests"].includes(id)) || id === "plugins" || id === "agent-operations") ? "bg-[#f2ebff] text-[#6f23dd]" : "text-[#6f6f82] hover:bg-[#faf8ff]"}`}
         >
           <Icon className="h-4 w-4" /> {label}
         </button>
@@ -302,7 +306,10 @@ function AdminSidebar({
         { id: "services", label: "Service catalog", icon: Wrench },
         { id: "requests", label: "Request queue", icon: ClipboardList },
       ])}
-      {group("System", workspace, [{ id: "plugins", label: "Plugins & setup", icon: Settings2 }])}
+      {group("System", workspace, [
+        { id: "plugins", label: "Plugins & setup", icon: Settings2 },
+        { id: "agent-operations", label: "Agent Operations", icon: Bot },
+      ])}
     </aside>
   );
 }
