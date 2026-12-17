@@ -1,7 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import { REQUEST_BLUEPRINT_MAP } from "@/features/request-blueprint-engine";
+import { createAdminNotification } from "@/features/admin-notifications/server";
+import { REQUEST_BLUEPRINT_MAP, type RequestBlueprint } from "@/features/request-blueprint-engine";
 import { getMissingRequiredFields, resolveServiceRole } from "@/features/service-intake";
 import type { ServiceId } from "@/features/services/serviceCatalog";
 import {
@@ -100,6 +101,8 @@ export const submitServiceRequest = createServerFn({ method: "POST" })
         updated_at: now,
       });
 
+      await recordServiceRequestNotification(d1, blueprint, request.id);
+
       return { request, alreadySubmitted: false };
     }
 
@@ -145,9 +148,38 @@ export const submitServiceRequest = createServerFn({ method: "POST" })
       throw new Error("We could not submit your request. Please try again.");
     }
 
+    // The D1 notification store may be unavailable even when the Supabase fallback persisted the
+    // request; recordServiceRequestNotification treats a null binding as a no-op.
+    await recordServiceRequestNotification(await getNairaLeapD1(), blueprint, request.id);
+
     return { request, alreadySubmitted: false };
   });
 
 export type SubmitServiceRequestResult = Awaited<ReturnType<typeof submitServiceRequest>>;
 
 export { submitServiceRequestSchema };
+
+/**
+ * Fire-and-forget notification after a request is durably stored. A notification failure must
+ * never turn a persisted request into a false error, and the dedupe key inside
+ * `createAdminNotification` makes a replayed persistence path a no-op. The description carries
+ * only the service name — never request payload details.
+ */
+async function recordServiceRequestNotification(
+  db: D1Database | null,
+  blueprint: RequestBlueprint,
+  requestId: string,
+): Promise<void> {
+  if (!db) return;
+  try {
+    await createAdminNotification(db, {
+      source: "service_request",
+      submissionId: requestId,
+      title: "New service request",
+      description: `A customer submitted a ${blueprint.outputTitle.toLowerCase()} through the service portal.`,
+      link: "requests",
+    });
+  } catch (error) {
+    console.error("Could not record the service request notification", error);
+  }
+}

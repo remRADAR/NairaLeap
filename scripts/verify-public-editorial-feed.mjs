@@ -45,7 +45,9 @@ for (const endpoint of endpoints) {
 }
 
 if (failed) {
-  console.error("Public editorial feed verification failed: Cypress content was found or an endpoint was unavailable.");
+  console.error(
+    "Public editorial feed verification failed: Cypress content was found or an endpoint was unavailable.",
+  );
   process.exit(1);
 }
 
