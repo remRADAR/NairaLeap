@@ -12,6 +12,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import appCss from "../styles.css?url";
 import { AuthProvider } from "@/features/auth";
 import { LocaleProvider } from "@/features/i18n";
+import { recordEditorialVisit } from "@/features/editorial/traffic";
 import { PageTransition } from "@/components";
 
 const ORGANIZATION_JSON_LD = JSON.stringify({
@@ -201,10 +202,20 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const [hydrated, setHydrated] = useState(false);
+  const pathname = useRouter().state.location.pathname;
 
   useEffect(() => {
     setHydrated(true);
   }, []);
+
+  // Anonymous site-traffic recording for the Admin Studio overview: one record per public page
+  // view, never on the studio's own surfaces. Failures are silently ignored — traffic recording
+  // must never break a page view.
+  useEffect(() => {
+    if (!hydrated) return;
+    if (pathname.startsWith("/admin") || pathname.startsWith("/auth")) return;
+    void recordEditorialVisit({ data: { path: pathname } }).catch(() => undefined);
+  }, [hydrated, pathname]);
 
   return (
     <div data-app-hydrated={hydrated ? "true" : "false"}>

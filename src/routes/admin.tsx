@@ -3,12 +3,14 @@ import {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
   useState,
   type ChangeEvent,
   type FormEvent,
   type ReactNode,
 } from "react";
 import {
+  Bell,
   BookOpen,
   CheckCircle2,
   ClipboardList,
@@ -22,6 +24,7 @@ import {
   LockKeyhole,
   LogOut,
   Mail,
+  PenLine,
   Plus,
   Pencil,
   Phone,
@@ -68,12 +71,35 @@ import {
   saveEditorialCategory,
   saveEditorialHomepage,
 } from "@/features/editorial/server";
+import {
+  childCategoriesOf,
+  deriveParentIdFromValues,
+  selectableParentCategories,
+} from "@/features/editorial/taxonomy";
+import { getAdminTrafficOverview, type TrafficOverview } from "@/features/editorial/traffic";
 import { SERVICE_CATALOG } from "@/features/services/serviceCatalog";
 import {
   exportAdminServiceRequests,
   listAdminServiceRequests,
   updateAdminServiceRequest,
 } from "@/features/service-requests";
+import {
+  listAdminNotifications,
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead,
+  type AdminNotification,
+} from "@/features/admin-notifications";
+import {
+  getWriterApplication,
+  listWriterApplications,
+  updateWriterApplicationStatus,
+  WRITER_APPLICATION_STATUSES,
+  WRITER_APPLICATION_STATUS_LABELS,
+  type WriterApplicationDetail,
+  type WriterApplicationEvent,
+  type WriterApplicationStatus,
+  type WriterApplicationSummary,
+} from "@/features/writer-applications";
 import { getAdminAccess } from "@/features/auth/server";
 import { useAuth } from "@/features/auth";
 
@@ -94,6 +120,7 @@ type AdminView =
   | "categories"
   | "services"
   | "requests"
+  | "writers"
   | "plugins";
 
 function AdminStudioPage() {
@@ -101,6 +128,8 @@ function AdminStudioPage() {
   const navigate = useNavigate();
   const [workspace, setWorkspace] = useState<Workspace>("website");
   const [view, setView] = useState<AdminView>("overview");
+  // The writer application a notification pointed at, opened automatically when the queue loads.
+  const [writerFocusId, setWriterFocusId] = useState<string | null>(null);
   const [articles, setArticles] = useState<StudioArticle[]>([]);
   const [archiveCounts, setArchiveCounts] = useState<
     Record<StudioArticleLifecycle | "all", number>
@@ -148,6 +177,21 @@ function AdminStudioPage() {
 
   const workspaceLabel = workspace === "website" ? "Website" : "Service Portal";
 
+  // Notification links open the matching submission surface: a writer application focuses its
+  // record in the application queue; a service request opens the request queue.
+  const openNotificationTarget = useCallback((link: string) => {
+    if (link.startsWith("writers:")) {
+      setWriterFocusId(link.slice("writers:".length));
+      setWorkspace("portal");
+      setView("writers");
+      return;
+    }
+    if (link === "requests") {
+      setWorkspace("portal");
+      setView("requests");
+    }
+  }, []);
+
   return (
     <EditorialLayout>
       <div className="min-h-[calc(100vh-12rem)] bg-[#f8f7fb]">
@@ -167,6 +211,7 @@ function AdminStudioPage() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <NotificationCenter onOpen={openNotificationTarget} />
                 <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs text-white/75">
                   <LockKeyhole className="h-3.5 w-3.5 text-[#d2b8ff]" /> Admin access enabled
                 </div>
@@ -245,11 +290,556 @@ function AdminStudioPage() {
             {view === "overview" && workspace === "portal" && <PortalOverview onView={setView} />}
             {view === "services" && <PortalServices />}
             {view === "requests" && <PortalRequests />}
+            {view === "writers" && workspace === "portal" && (
+              <WriterApplications
+                focusId={writerFocusId}
+                onClearFocus={() => setWriterFocusId(null)}
+              />
+            )}
             {view === "plugins" && <PluginStudio workspace={workspace} />}
           </main>
         </div>
       </div>
     </EditorialLayout>
+  );
+}
+
+const NOTIFICATION_POLL_MS = 30_000;
+
+const formatNotificationTime = (value: string) => {
+  const time = new Date(value).getTime();
+  if (Number.isNaN(time)) return value;
+  return new Intl.DateTimeFormat("en-NG", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(time);
+};
+
+/**
+ * The Admin Studio notification centre. Polls the server so new website submissions surface while
+ * an administrator is working, and links each notification to the Admin Studio surface that holds
+ * the underlying submission record. Notifications never carry private applicant details — those
+ * live behind the linked record's own access checks.
+ */
+function NotificationCenter({ onOpen }: { onOpen: (link: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const result = await listAdminNotifications();
+      setNotifications(result.notifications);
+      setUnreadCount(result.unreadCount);
+    } catch {
+      // Keep the last known list; the next poll or open retries.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, NOTIFICATION_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (next) void refresh();
+  };
+
+  const markRead = async (notification: AdminNotification) => {
+    if (!notification.readAt) {
+      try {
+        await markAdminNotificationRead({ data: { notificationId: notification.id } });
+      } catch {
+        // Read state is refreshed by the next poll even if this write failed.
+      }
+    }
+    onOpen(notification.link);
+    setOpen(false);
+  };
+
+  const markAllRead = async () => {
+    try {
+      await markAllAdminNotificationsRead();
+    } catch {
+      // The next poll reflects the server state either way.
+    }
+    void refresh();
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ""}`}
+        aria-expanded={open}
+        data-cy="admin-notifications-bell"
+        className="relative inline-flex items-center gap-2 rounded-xl border border-white/15 px-3 py-2 text-xs font-bold text-white/80 transition hover:bg-white/10"
+      >
+        <Bell className="h-3.5 w-3.5" />
+        Notifications
+        {unreadCount > 0 ? (
+          <span
+            data-cy="admin-notifications-count"
+            className="absolute -right-1.5 -top-1.5 grid h-5 min-w-5 place-items-center rounded-full bg-[#e5484d] px-1 text-[10px] font-black text-white"
+          >
+            {unreadCount > 99 ? "99+" : unreadCount}
+          </span>
+        ) : null}
+      </button>
+      {open ? (
+        <div
+          data-cy="admin-notifications-panel"
+          className="absolute right-0 z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[#e7e1f1] bg-white text-[#262638] shadow-[0_24px_60px_rgba(43,25,79,0.25)]"
+        >
+          <div className="flex items-center justify-between border-b border-[#eeeaf6] px-4 py-3">
+            <p className="text-xs font-black uppercase tracking-[0.14em] text-[#6f23dd]">
+              Submissions
+            </p>
+            <button
+              type="button"
+              onClick={() => void markAllRead()}
+              disabled={unreadCount === 0}
+              data-cy="admin-notifications-mark-all"
+              className="text-[11px] font-bold text-[#6f23dd] underline disabled:cursor-not-allowed disabled:text-[#a29caf] disabled:no-underline"
+            >
+              Mark all as read
+            </button>
+          </div>
+          <div className="max-h-80 overflow-y-auto">
+            {notifications.length === 0 ? (
+              <p className="px-4 py-6 text-center text-xs text-[#77778a]">
+                No notifications yet. New website submissions appear here.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#f2eef8]">
+                {notifications.map((notification) => (
+                  <li key={notification.id}>
+                    <button
+                      type="button"
+                      onClick={() => void markRead(notification)}
+                      data-cy="admin-notifications-item"
+                      className={`flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-[#fbf9ff] ${
+                        notification.readAt ? "" : "bg-[#f7f3ff]"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                          notification.readAt ? "bg-[#e0dcea]" : "bg-[#6f23dd]"
+                        }`}
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold text-[#262638]">
+                          {notification.title}
+                        </span>
+                        {notification.description ? (
+                          <span className="mt-0.5 block text-xs leading-5 text-[#686477]">
+                            {notification.description}
+                          </span>
+                        ) : null}
+                        <span className="mt-1 block text-[11px] text-[#a29caf]">
+                          {formatNotificationTime(notification.createdAt)}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const WRITER_APPLICATION_PAGE_SIZE = 20;
+
+/**
+ * The Call for Writers review queue. Identity document details are fetched only when a single
+ * application record is opened, and never rendered in the queue list.
+ */
+function WriterApplications({
+  focusId,
+  onClearFocus,
+}: {
+  focusId: string | null;
+  onClearFocus: () => void;
+}) {
+  const [statusFilter, setStatusFilter] = useState<"all" | WriterApplicationStatus>("all");
+  const [page, setPage] = useState(1);
+  const [applications, setApplications] = useState<WriterApplicationSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [detail, setDetail] = useState<WriterApplicationDetail | null>(null);
+  const [events, setEvents] = useState<WriterApplicationEvent[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [statusNote, setStatusNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    void listWriterApplications({
+      data: { status: statusFilter, page, pageSize: WRITER_APPLICATION_PAGE_SIZE },
+    })
+      .then((result) => {
+        if (!active) return;
+        setApplications(result.applications);
+        setTotal(result.total);
+        setError("");
+      })
+      .catch((caught) => {
+        if (!active) return;
+        setError(caught instanceof Error ? caught.message : "Could not load the applications.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [statusFilter, page]);
+
+  const openApplication = useCallback(async (applicationId: string) => {
+    setDetailLoading(true);
+    setStatusNote("");
+    try {
+      const result = await getWriterApplication({ data: { applicationId } });
+      if (result) {
+        setDetail(result.application);
+        setEvents(result.events);
+        setError("");
+      } else {
+        setDetail(null);
+        setEvents([]);
+        setError("This application could not be found.");
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not open this application.");
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  // A notification can deep-link straight into one application record.
+  useEffect(() => {
+    if (!focusId) return;
+    void openApplication(focusId);
+    return onClearFocus;
+  }, [focusId, openApplication, onClearFocus]);
+
+  const changeStatus = async (status: WriterApplicationStatus) => {
+    if (!detail || busy) return;
+    setBusy(true);
+    try {
+      const result = await updateWriterApplicationStatus({
+        data: { applicationId: detail.id, status, note: statusNote.trim() },
+      });
+      setDetail(result.application);
+      setStatusNote("");
+      setMessage(`Application marked as ${WRITER_APPLICATION_STATUS_LABELS[status]}.`);
+      void openApplication(detail.id);
+      setPage(1);
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : "Could not update the application.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pageCount = Math.max(1, Math.ceil(total / WRITER_APPLICATION_PAGE_SIZE));
+
+  return (
+    <section className="space-y-6">
+      <div className="rounded-2xl border border-[#e8e1f1] bg-white p-5 shadow-[0_8px_24px_rgba(43,25,79,0.05)] sm:p-7">
+        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#7a2ce2]">
+          Service Portal workspace
+        </p>
+        <h2 className="mt-2 text-2xl font-black text-[#262638]">Writer applications</h2>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-[#77778a]">
+          Applications from the Call for Writers page, stored securely on submission. Identity
+          document details appear only inside an opened application record.
+        </p>
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-xs font-bold text-[#5b5b70]">
+            Status
+            <select
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.target.value as "all" | WriterApplicationStatus);
+                setPage(1);
+              }}
+              data-cy="writer-applications-status-filter"
+              className="rounded-lg border border-[#ddd2ed] bg-white px-3 py-2 text-xs font-bold text-[#5b5b70]"
+            >
+              <option value="all">All</option>
+              {WRITER_APPLICATION_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {WRITER_APPLICATION_STATUS_LABELS[status]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="text-xs text-[#858598]">
+            {loading ? "Loading…" : `${total} application${total === 1 ? "" : "s"}`}
+          </span>
+        </div>
+      </div>
+
+      {error ? (
+        <p className="rounded-xl border border-[#f3d6d2] bg-[#fdf6f5] px-4 py-3 text-xs text-[#b42318]">
+          {error}
+        </p>
+      ) : null}
+      {message ? (
+        <p className="rounded-xl border border-[#dcead8] bg-[#f6fbf4] px-4 py-3 text-xs font-semibold text-[#3d6b2e]">
+          {message}
+        </p>
+      ) : null}
+
+      <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
+        <div className="rounded-2xl border border-[#e8e1f1] bg-white shadow-[0_8px_24px_rgba(43,25,79,0.05)]">
+          {applications.length === 0 && !loading ? (
+            <p className="px-5 py-8 text-center text-sm text-[#77778a]">
+              No applications in this filter yet.
+            </p>
+          ) : (
+            <ul className="divide-y divide-[#f2eef8]">
+              {applications.map((application) => (
+                <li key={application.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearFocus();
+                      void openApplication(application.id);
+                    }}
+                    data-cy="writer-applications-row"
+                    className="flex w-full items-start justify-between gap-3 px-5 py-4 text-left transition hover:bg-[#fbf9ff]"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold text-[#262638]">
+                        {application.fullName}
+                      </span>
+                      <span className="mt-0.5 block truncate text-xs text-[#686477]">
+                        {application.email} · {application.location}
+                      </span>
+                      <span className="mt-1 block truncate text-xs text-[#858598]">
+                        {application.expertise}
+                      </span>
+                      <span className="mt-1 block text-[11px] text-[#a29caf]">
+                        {formatNotificationTime(application.createdAt)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[#f2ebff] px-2.5 py-1 text-[10px] font-black uppercase tracking-wide text-[#6f23dd]">
+                      {WRITER_APPLICATION_STATUS_LABELS[application.status]}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {pageCount > 1 ? (
+            <div className="flex items-center justify-between border-t border-[#f2eef8] px-5 py-3 text-xs font-bold text-[#6f23dd]">
+              <button
+                type="button"
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                disabled={page <= 1}
+                className="disabled:text-[#a29caf]"
+              >
+                Previous
+              </button>
+              <span className="text-[#858598]">
+                Page {page} of {pageCount}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+                disabled={page >= pageCount}
+                className="disabled:text-[#a29caf]"
+              >
+                Next
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="rounded-2xl border border-[#e8e1f1] bg-white p-5 shadow-[0_8px_24px_rgba(43,25,79,0.05)] sm:p-6">
+          {detailLoading ? (
+            <p className="py-8 text-center text-sm text-[#77778a]">Opening application…</p>
+          ) : detail ? (
+            <div className="space-y-5" data-cy="writer-application-detail">
+              <div>
+                <div className="flex items-start justify-between gap-3">
+                  <h3 className="text-lg font-black text-[#262638]">{detail.fullName}</h3>
+                  <span className="shrink-0 rounded-full bg-[#f2ebff] px-2.5 py-1 text-[10px] font-black uppercase tracking-wide text-[#6f23dd]">
+                    {WRITER_APPLICATION_STATUS_LABELS[detail.status]}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[#858598]">
+                  Submitted {formatNotificationTime(detail.createdAt)}
+                </p>
+              </div>
+
+              <dl className="grid gap-2 text-sm">
+                <div className="grid grid-cols-[7rem_1fr] gap-2">
+                  <dt className="font-bold text-[#5b5b70]">Email</dt>
+                  <dd className="break-all text-[#39334a]">{detail.email}</dd>
+                </div>
+                <div className="grid grid-cols-[7rem_1fr] gap-2">
+                  <dt className="font-bold text-[#5b5b70]">Phone</dt>
+                  <dd className="text-[#39334a]">{detail.phone}</dd>
+                </div>
+                <div className="grid grid-cols-[7rem_1fr] gap-2">
+                  <dt className="font-bold text-[#5b5b70]">Location</dt>
+                  <dd className="text-[#39334a]">{detail.location}</dd>
+                </div>
+                <div className="grid grid-cols-[7rem_1fr] gap-2">
+                  <dt className="font-bold text-[#5b5b70]">Expertise</dt>
+                  <dd className="text-[#39334a]">{detail.expertise}</dd>
+                </div>
+                <div className="grid grid-cols-[7rem_1fr] gap-2">
+                  <dt className="font-bold text-[#5b5b70]">Portfolio</dt>
+                  <dd className="break-all text-[#39334a]">
+                    {detail.portfolio ? (
+                      <a
+                        href={detail.portfolio}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="text-[#6f23dd] underline"
+                      >
+                        {detail.portfolio}
+                      </a>
+                    ) : (
+                      "Not provided"
+                    )}
+                  </dd>
+                </div>
+              </dl>
+
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
+                  Proposed article or coverage idea
+                </p>
+                <p className="mt-2 whitespace-pre-line rounded-xl bg-[#fbf9ff] p-4 text-sm leading-6 text-[#39334a]">
+                  {detail.pitch}
+                </p>
+              </div>
+
+              <details className="rounded-xl border border-[#f3e8fb] bg-[#fdfaff] p-4">
+                <summary className="cursor-pointer text-xs font-bold text-[#6f23dd]">
+                  Identity verification (restricted)
+                </summary>
+                <dl className="mt-3 grid gap-2 text-sm">
+                  <div className="grid grid-cols-[7rem_1fr] gap-2">
+                    <dt className="font-bold text-[#5b5b70]">ID type</dt>
+                    <dd className="text-[#39334a]">{detail.idType}</dd>
+                  </div>
+                  <div className="grid grid-cols-[7rem_1fr] gap-2">
+                    <dt className="font-bold text-[#5b5b70]">ID number</dt>
+                    <dd className="break-all text-[#39334a]">{detail.idNumber}</dd>
+                  </div>
+                  <div className="grid grid-cols-[7rem_1fr] gap-2">
+                    <dt className="font-bold text-[#5b5b70]">Consent</dt>
+                    <dd className="text-[#39334a]">{detail.consent ? "Granted" : "Missing"}</dd>
+                  </div>
+                </dl>
+              </details>
+
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
+                  Review decision
+                </p>
+                <textarea
+                  value={statusNote}
+                  onChange={(event) => setStatusNote(event.target.value)}
+                  rows={2}
+                  placeholder="Optional note recorded with the decision"
+                  className="studio-input mt-2 resize-y"
+                />
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {WRITER_APPLICATION_STATUSES.map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      disabled={busy || detail.status === status}
+                      onClick={() => void changeStatus(status)}
+                      data-cy={`writer-application-status-${status}`}
+                      className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        status === "rejected"
+                          ? "bg-[#b42318] text-white"
+                          : status === "accepted"
+                            ? "bg-[#3d6b2e] text-white"
+                            : "border border-[#d8c9f3] bg-white text-[#6f23dd]"
+                      }`}
+                    >
+                      {WRITER_APPLICATION_STATUS_LABELS[status]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {events.length > 0 ? (
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
+                    Audit trail
+                  </p>
+                  <ul className="mt-2 space-y-2">
+                    {events.map((event) => (
+                      <li key={event.id} className="text-xs text-[#686477]">
+                        <span className="font-bold text-[#39334a]">
+                          {formatNotificationTime(event.createdAt)}
+                        </span>{" "}
+                        — {event.action}
+                        {event.fromStatus && event.toStatus
+                          ? `: ${WRITER_APPLICATION_STATUS_LABELS[event.fromStatus]} → ${WRITER_APPLICATION_STATUS_LABELS[event.toStatus]}`
+                          : ""}
+                        {event.actor ? ` by ${event.actor}` : ""}
+                        {event.note ? ` — “${event.note}”` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <p className="py-8 text-center text-sm text-[#77778a]">
+              Select an application to review its details, decide a status and read its audit trail.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -281,7 +871,7 @@ function AdminSidebar({
             onWorkspaceChange(groupWorkspace);
             onNavigate(id);
           }}
-          className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold transition ${view === id && ((workspace === "website" && ["overview", "homepage", "articles", "categories"].includes(id)) || (workspace === "portal" && ["overview", "services", "requests"].includes(id)) || id === "plugins") ? "bg-[#f2ebff] text-[#6f23dd]" : "text-[#6f6f82] hover:bg-[#faf8ff]"}`}
+          className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold transition ${view === id && ((workspace === "website" && ["overview", "homepage", "articles", "categories"].includes(id)) || (workspace === "portal" && ["overview", "services", "requests", "writers"].includes(id)) || id === "plugins") ? "bg-[#f2ebff] text-[#6f23dd]" : "text-[#6f6f82] hover:bg-[#faf8ff]"}`}
         >
           <Icon className="h-4 w-4" /> {label}
         </button>
@@ -301,6 +891,7 @@ function AdminSidebar({
         { id: "overview", label: "Portal overview", icon: Store },
         { id: "services", label: "Service catalog", icon: Wrench },
         { id: "requests", label: "Request queue", icon: ClipboardList },
+        { id: "writers", label: "Writer applications", icon: PenLine },
       ])}
       {group("System", workspace, [{ id: "plugins", label: "Plugins & setup", icon: Settings2 }])}
     </aside>
@@ -797,6 +1388,8 @@ function Overview({
     articles: Array<{ slug: string; title: string; views: number }>;
   } | null>(null);
   const [readerError, setReaderError] = useState("");
+  const [traffic, setTraffic] = useState<TrafficOverview | null>(null);
+  const [trafficError, setTrafficError] = useState("");
   useEffect(() => {
     let active = true;
     void getAdminReaderStats()
@@ -807,6 +1400,16 @@ function Overview({
         if (active)
           setReaderError(
             caught instanceof Error ? caught.message : "Could not load reader statistics.",
+          );
+      });
+    void getAdminTrafficOverview()
+      .then((result) => {
+        if (active) setTraffic(result);
+      })
+      .catch((caught) => {
+        if (active)
+          setTrafficError(
+            caught instanceof Error ? caught.message : "Could not load traffic statistics.",
           );
       });
     return () => {
@@ -824,6 +1427,7 @@ function Overview({
           icon={workspace === "website" ? Globe2 : Store}
         />
       </div>
+      <TrafficPanel traffic={traffic} error={trafficError} />
       <div className="rounded-2xl border border-[#e8e1f1] bg-white p-5 shadow-[0_8px_24px_rgba(43,25,79,0.05)] sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -1164,6 +1768,131 @@ function HomepageStudio({
   );
 }
 
+const formatTrafficDay = (day: string) => {
+  const time = new Date(`${day}T00:00:00.000Z`).getTime();
+  if (Number.isNaN(time)) return day;
+  return new Intl.DateTimeFormat("en-NG", { day: "numeric", month: "short" }).format(time);
+};
+
+/**
+ * Site traffic on the admin overview: page views and anonymous unique visitors recorded on the
+ * public site, with a 14-day trend and the most visited paths. Visitors are counted through a
+ * daily-rotating salted hash — no IP address, user agent or referrer is ever stored, so the
+ * dashboard can answer "how much traffic and how many people" but can never identify anyone.
+ */
+function TrafficPanel({ traffic, error }: { traffic: TrafficOverview | null; error: string }) {
+  const maxTrendViews = Math.max(1, ...(traffic?.trend.map((point) => point.views) ?? [0]));
+  return (
+    <div className="rounded-2xl border border-[#e8e1f1] bg-white p-5 shadow-[0_8px_24px_rgba(43,25,79,0.05)] sm:p-7">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#7a2ce2]">
+            Front-end traffic
+          </p>
+          <h2 className="mt-2 text-xl font-black text-[#262638]">Visits &amp; visitors</h2>
+          <p className="mt-1 max-w-2xl text-xs leading-5 text-[#77778a]">
+            Page views and anonymous unique visitors recorded on the public site. Visitors are
+            counted with a daily-rotating hash; no IP address, user agent or referrer is stored.
+          </p>
+        </div>
+        {traffic ? (
+          <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+            <span
+              data-cy="traffic-today"
+              className="rounded-full bg-[#f3effa] px-3 py-1.5 text-[#6f23dd]"
+            >
+              Today: {traffic.today.views.toLocaleString("en-US")} views ·{" "}
+              {traffic.today.visitors.toLocaleString("en-US")} visitors
+            </span>
+            <span className="rounded-full bg-[#f3effa] px-3 py-1.5 text-[#6f23dd]">
+              7 days: {traffic.last7Days.views.toLocaleString("en-US")} views ·{" "}
+              {traffic.last7Days.visitors.toLocaleString("en-US")} visitors
+            </span>
+            <span className="rounded-full bg-[#f8f7fb] px-3 py-1.5 text-[#5b5b70]">
+              30 days: {traffic.last30Days.views.toLocaleString("en-US")} views ·{" "}
+              {traffic.last30Days.visitors.toLocaleString("en-US")} visitors
+            </span>
+          </div>
+        ) : (
+          <span className="rounded-full bg-[#f3effa] px-3 py-1.5 text-[11px] font-bold text-[#6f23dd]">
+            Loading…
+          </span>
+        )}
+      </div>
+
+      {error ? (
+        <p className="mt-4 rounded-xl border border-[#f3d6d2] bg-[#fdf6f5] px-4 py-3 text-[11px] text-[#b42318]">
+          {error}
+        </p>
+      ) : null}
+
+      {traffic && traffic.trend.length > 0 ? (
+        <div className="mt-5">
+          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
+            Last 14 days
+          </p>
+          <div className="mt-3 flex h-24 items-end gap-1.5" data-cy="traffic-trend">
+            {traffic.trend.map((point) => (
+              <div
+                key={point.day}
+                className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1"
+                title={`${formatTrafficDay(point.day)}: ${point.views} views, ${point.visitors} visitors`}
+              >
+                <div
+                  className="w-full max-w-8 rounded-t-md bg-[#7a2ce2]/80"
+                  style={{
+                    height: `${Math.max(4, Math.round((point.views / maxTrendViews) * 80))}px`,
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="mt-1 flex gap-1.5">
+            {traffic.trend.map((point) => (
+              <span
+                key={point.day}
+                className="min-w-0 flex-1 truncate text-center text-[9px] text-[#a29caf]"
+              >
+                {formatTrafficDay(point.day)}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : traffic ? (
+        <p className="mt-4 rounded-xl border border-dashed border-[#ddd3ea] px-4 py-6 text-center text-sm text-[#77778a]">
+          No traffic recorded yet. Public page views appear here as visitors browse the site.
+        </p>
+      ) : null}
+
+      {traffic && traffic.topPaths.length > 0 ? (
+        <div className="mt-5">
+          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9a91a8]">
+            Most visited pages (7 days)
+          </p>
+          <ol className="mt-3 grid gap-2 md:grid-cols-2">
+            {traffic.topPaths.map((entry, index) => (
+              <li
+                key={entry.path}
+                className="flex items-center gap-3 rounded-xl border border-[#eeeaf6] px-3 py-2"
+              >
+                <span className="w-5 shrink-0 text-[11px] font-black text-[#a879e9]">
+                  {index + 1}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#262638]">
+                  {entry.path}
+                </span>
+                <span className="shrink-0 text-[11px] font-bold text-[#5b5b70]">
+                  {entry.views.toLocaleString("en-US")}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function Metric({
   label,
   value,
@@ -1221,32 +1950,27 @@ function CategoryPicker({
   values: number[];
   onChange: (categoryIds: number[]) => void;
 }) {
-  // Parent first, then the subcategory under it. The old picker was a single expandable tree
-  // where any node could be ticked, so an admin could file an article under a top-level category
-  // or under a child without ever choosing its parent. The editor now asks for the parent
-  // category, then offers only that parent's children.
-  const roots = useMemo(() => categories.filter((category) => category.parent === 0), [categories]);
-  const childrenOf = (parentId: number) =>
-    categories.filter((category) => category.parent === parentId);
+  // The taxonomy has three levels: ALL-CAPS section headings (Level 1), the purple category
+  // listings under them (Level 2) and their child categories (Level 3). The article editor starts
+  // at the purple Level 2 listings — the ALL-CAPS headings stay out of the editor's selectors
+  // (they remain fully manageable in Category Studio and in the underlying taxonomy).
+  const parentOptions = useMemo(() => selectableParentCategories(categories), [categories]);
 
   // Derive the parent from the saved ids so editing an existing article opens on the right
-  // branch. A saved id may be a root itself, or a child whose parent is the root.
-  const initialParentId = useMemo(() => {
-    for (const id of values) {
-      const category = categories.find((item) => item.id === id);
-      if (!category) continue;
-      if (category.parent === 0) return category.id;
-      return category.parent;
-    }
-    return 0;
-  }, [values, categories]);
+  // branch. A saved ALL-CAPS section heading (a legacy selection from before the editor started
+  // at Level 2) is not representable in these selectors, so it is left untouched in the article's
+  // saved category list until the administrator picks a purple category.
+  const initialParentId = useMemo(
+    () => deriveParentIdFromValues(categories, values),
+    [values, categories],
+  );
   const [parentId, setParentId] = useState<number>(initialParentId);
   // Keep the select in step when the article being edited changes underneath it.
   useEffect(() => {
     setParentId(initialParentId);
   }, [initialParentId]);
 
-  const children = parentId ? childrenOf(parentId) : [];
+  const children = childCategoriesOf(categories, parentId);
   const selectedChildId = values.find((id) => children.some((child) => child.id === id)) ?? 0;
   const parent = categories.find((category) => category.id === parentId);
 
@@ -1277,9 +2001,9 @@ function CategoryPicker({
           className="studio-input"
         >
           <option value="">Choose a parent category…</option>
-          {roots.map((root) => (
-            <option key={root.id} value={root.id}>
-              {root.name}
+          {parentOptions.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.name}
             </option>
           ))}
         </select>
@@ -1359,7 +2083,10 @@ function ArticleStudio({
   const [searchTerm, setSearchTerm] = useState("");
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
-  const [categoryIds, setCategoryIds] = useState<number[]>(roots[0] ? [roots[0].id] : []);
+  // A new article starts with no category: the editor's selectors begin at the purple Level 2
+  // listings, so defaulting to a taxonomy id here would silently file stories under whatever
+  // category happens to be first (and formerly under an ALL-CAPS section heading).
+  const [categoryIds, setCategoryIds] = useState<number[]>([]);
   const [excerpt, setExcerpt] = useState("");
   const [content, setContent] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
@@ -1599,7 +2326,7 @@ function ArticleStudio({
     setEditingArticle(null);
     setTitle("");
     setSlug("");
-    setCategoryIds(roots[0] ? [roots[0].id] : []);
+    setCategoryIds([]);
     setExcerpt("");
     setContent("");
     setSelectedTags([]);

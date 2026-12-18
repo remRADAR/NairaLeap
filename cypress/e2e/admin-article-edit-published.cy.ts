@@ -67,20 +67,15 @@ const createPublished = (title: string, bodyText: string) => {
   cy.contains("p", "New article").should("be.visible");
   headline().clear().type(title);
   body().clear().type(bodyText);
-  // resetEditor() pre-selects the first root category, so the picker usually already shows a
-  // category and the "Choose one or more categories" placeholder never appears. Only open the
-  // picker when nothing is selected yet.
-  cy.get("body").then(($body) => {
-    const picker = $body.find('button[aria-haspopup="listbox"]').first();
-    if (picker.text().includes("Choose one or more categories")) {
-      cy.wrap(picker).click();
-      cy.get('[role="listbox"][aria-label="Article categories"]')
-        .should("be.visible")
-        .find('[role="option"]')
-        .first()
-        .click();
-    }
-  });
+  // A new article starts with no category: the editor's selectors begin at the purple Level 2
+  // listings, so choose the first available parent through the editor's own picker before
+  // publishing.
+  cy.get('[data-cy="category-parent"]')
+    .find("option")
+    .eq(1)
+    .then(($option) => {
+      cy.get('[data-cy="category-parent"]').select($option.val() as string);
+    });
   cy.contains("button", "Publish now").click();
   cy.contains("p", `Published \u201c${title}\u201d.`).should("be.visible");
   return cy.wrap(title);

@@ -1,7 +1,8 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { ArrowLeft, CheckCircle2, ShieldCheck } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { ArrowLeft, CheckCircle2, Loader2, ShieldCheck, TriangleAlert } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
 import { EditorialLayout } from "@/components";
+import { submitWriterApplication } from "@/features/writer-applications";
 
 type WriterForm = {
   fullName: string;
@@ -35,36 +36,51 @@ export const Route = createFileRoute("/writers")({
 
 function WritersOnboardingPage() {
   const [form, setForm] = useState<WriterForm>(initialForm);
+  // A confirmation is shown only after the server confirms the application was stored; any other
+  // outcome stays in the form with an error the applicant can retry from.
+  const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [error, setError] = useState("");
+  // One key per application attempt: retries reuse it so a retry after an ambiguous failure can
+  // never create a second application.
+  const idempotencyKey = useRef<string>("");
 
   const update = <K extends keyof WriterForm>(key: K, value: WriterForm[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
   };
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const body = [
-      "New NairaLeap writer onboarding application",
-      "",
-      `Full name: ${form.fullName}`,
-      `Email: ${form.email}`,
-      `Phone: ${form.phone}`,
-      `Location: ${form.location}`,
-      `ID type: ${form.idType}`,
-      `ID number: ${form.idNumber}`,
-      `Areas of expertise: ${form.expertise}`,
-      `Portfolio: ${form.portfolio || "Not provided"}`,
-      "",
-      "Proposed article or coverage idea:",
-      form.pitch,
-      "",
-      "The applicant consented to identity and editorial review.",
-    ].join("\n");
-
-    setSubmitted(true);
-    window.location.href = `mailto:hello@nairaleap.com?subject=${encodeURIComponent(
-      "NairaLeap writer onboarding application",
-    )}&body=${encodeURIComponent(body)}`;
+    if (submitting) return;
+    setSubmitting(true);
+    setError("");
+    if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
+    try {
+      await submitWriterApplication({
+        data: {
+          fullName: form.fullName.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          location: form.location.trim(),
+          idType: form.idType as WriterForm["idType"],
+          idNumber: form.idNumber.trim(),
+          expertise: form.expertise.trim(),
+          portfolio: form.portfolio.trim(),
+          pitch: form.pitch.trim(),
+          consent: form.consent,
+          idempotencyKey: idempotencyKey.current,
+        },
+      });
+      setSubmitted(true);
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "Your application could not be submitted. Please try again.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -96,7 +112,8 @@ function WritersOnboardingPage() {
               </p>
               <p className="flex gap-3">
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-[#d5b8ff]" aria-hidden="true" />A
-                completed application is handed to the NairaLeap editorial email workflow.
+                completed application is stored securely and reviewed by the NairaLeap editorial
+                team inside Admin Studio.
               </p>
             </div>
           </section>
@@ -105,17 +122,12 @@ function WritersOnboardingPage() {
             {submitted ? (
               <div className="flex min-h-[420px] flex-col items-center justify-center text-center">
                 <CheckCircle2 className="h-12 w-12 text-[#6f23dd]" aria-hidden="true" />
-                <h2 className="mt-5 text-3xl font-black text-[#24103e]">Application prepared</h2>
+                <h2 className="mt-5 text-3xl font-black text-[#24103e]">Application received</h2>
                 <p className="mt-3 max-w-md leading-7 text-[#686477]">
-                  Your email app should now be open with the completed application. Send it to
-                  finish the handoff to the NairaLeap editorial team.
+                  Your application has been stored securely and handed to the NairaLeap editorial
+                  team. We review every application before writer access is approved, and we will
+                  reach out using the contact details you provided.
                 </p>
-                <a
-                  href="mailto:hello@nairaleap.com?subject=NairaLeap%20writer%20onboarding%20application"
-                  className="mt-7 rounded-full bg-[#6f23dd] px-5 py-3 text-sm font-bold text-white hover:bg-[#5d1bc1]"
-                >
-                  Open email manually
-                </a>
               </div>
             ) : (
               <form className="space-y-7" onSubmit={submit}>
@@ -235,11 +247,29 @@ function WritersOnboardingPage() {
                   </span>
                 </label>
 
+                {error ? (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-[#f3d6d2] bg-[#fdf6f5] px-4 py-3 text-sm text-[#b42318]"
+                  >
+                    <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    {error}
+                  </p>
+                ) : null}
+
                 <button
                   type="submit"
-                  className="w-full rounded-full bg-[#6f23dd] px-5 py-3.5 text-sm font-bold text-white transition hover:bg-[#5d1bc1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6f23dd] focus-visible:ring-offset-2"
+                  disabled={submitting}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#6f23dd] px-5 py-3.5 text-sm font-bold text-white transition hover:bg-[#5d1bc1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6f23dd] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  Continue to email review
+                  {submitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Submitting…
+                    </>
+                  ) : (
+                    "Submit application"
+                  )}
                 </button>
               </form>
             )}

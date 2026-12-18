@@ -9,7 +9,7 @@ describe("Editorial homepage restoration", () => {
     cy.get('section[aria-label="Featured story"] img[src]').should("exist");
     cy.get("article.editorial-story-card").should("have.length", 9);
     cy.get("article.editorial-story-card img[src]").should("have.length", 9);
-    cy.get('section[aria-label="Advertisement"]').should("have.length", 2);
+    cy.get('section[aria-label="Advertise with NairaLeap"]').should("have.length", 2);
     cy.get('section[aria-label="Desk ticker"]').should("not.exist");
     cy.get('section[aria-label="Taxonomy ticker"]').should("be.visible");
     cy.get('section[aria-label="Taxonomy ticker"] a').should("have.length", 12);
